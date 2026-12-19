@@ -80,6 +80,33 @@ export const DevelopViewport: React.FC = () => {
   const drawingMaskRef = useRef(false);
   const gradStartRef = useRef<{ x: number; y: number } | null>(null);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
+  const [altHeld, setAltHeld] = useState(false);
+  const [brushHud, setBrushHud] = useState<string | null>(null);
+  const brushHudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flashBrushHud = (text: string) => {
+    setBrushHud(text);
+    if (brushHudTimer.current) clearTimeout(brushHudTimer.current);
+    brushHudTimer.current = setTimeout(() => setBrushHud(null), 1100);
+  };
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') setAltHeld(true);
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') setAltHeld(false);
+    };
+    const blur = () => setAltHeld(false);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
 
   // Crop & Horizon interactive state
   const [aspectPreset, setAspectPreset] = useState<AspectPreset>('free');
@@ -467,11 +494,11 @@ export const DevelopViewport: React.FC = () => {
       return;
     }
 
-    // Brush / Eraser painting on active Mask Layer
+    // Brush / Eraser painting on active Mask Layer (holding Alt temporarily flips Brush <-> Eraser!)
     if ((activeTool === 'mask_brush' || activeTool === 'mask_erase') && activeMaskId) {
       drawingMaskRef.current = true;
       (e.currentTarget as Element).setPointerCapture(e.pointerId);
-      const isErase = activeTool === 'mask_erase';
+      const isErase = activeTool === 'mask_erase' ? !e.altKey : e.altKey;
       updateRecipe((r) => {
         const layer = r.masks.find((m) => m.id === activeMaskId);
         if (!layer) return r;
@@ -832,6 +859,32 @@ export const DevelopViewport: React.FC = () => {
         onPointerLeave={() => setCursorPos(null)}
         onWheel={(e) => {
           if (activeTool === 'crop') return;
+
+          // Modern Mask Brush scroll controls:
+          // - Wheel or Ctrl+Wheel: Brush Size
+          // - Shift+Wheel: Brush Feather (Smoothness)
+          // - Alt+Wheel: Brush Flow
+          if (activeTool === 'mask_brush' || activeTool === 'mask_erase') {
+            e.preventDefault();
+            const dir = e.deltaY < 0 ? 1 : -1;
+            const s = useAppStore.getState();
+            if (e.shiftKey) {
+              const nextF = Math.min(1, Math.max(0, +(s.brushFeather + dir * 0.06).toFixed(2)));
+              s.setBrushParams({ feather: nextF });
+              flashBrushHud(`Feather ${Math.round(nextF * 100)}%`);
+            } else if (e.altKey) {
+              const nextFl = Math.min(1, Math.max(0.05, +(s.brushFlow + dir * 0.05).toFixed(2)));
+              s.setBrushParams({ flow: nextFl });
+              flashBrushHud(`Flow ${Math.round(nextFl * 100)}%`);
+            } else {
+              const step = Math.max(0.005, s.brushRadius * 0.14);
+              const nextR = Math.min(0.28, Math.max(0.008, +(s.brushRadius + dir * step).toFixed(3)));
+              s.setBrushParams({ radius: nextR });
+              flashBrushHud(`Size ${Math.round(nextR * 100)}%`);
+            }
+            return;
+          }
+
           if (e.ctrlKey || zoom > 0) {
             e.preventDefault();
             const next = e.deltaY < 0 ? (zoom === 0 ? 1.5 : Math.min(4, zoom + 0.35)) : Math.max(0, zoom - 0.35);
@@ -1010,8 +1063,10 @@ export const DevelopViewport: React.FC = () => {
               zIndex: 20,
             }}
           >
-            {activeTool === 'mask_brush' && 'Mask Brush Active — Drag on photo to paint mask'}
-            {activeTool === 'mask_erase' && 'Mask Eraser Active — Drag to erase mask'}
+            {activeTool === 'mask_brush' &&
+              'Mask Brush — Scroll / Ctrl+Scroll: Size • Shift+Scroll: Feather • Alt+Scroll: Flow • Hold Alt: Erase'}
+            {activeTool === 'mask_erase' &&
+              'Mask Eraser — Scroll / Ctrl+Scroll: Size • Shift+Scroll: Feather • Alt+Scroll: Flow • Hold Alt: Paint'}
             {activeTool === 'mask_linear' && 'Linear Gradient — Click & drag across photo'}
             {activeTool === 'mask_radial' && 'Radial Gradient — Click center & drag outward'}
             {activeTool === 'mask_sam' && 'Super Select AI — Left-click object (+), Right-click exclude (-)'}
@@ -1072,23 +1127,77 @@ export const DevelopViewport: React.FC = () => {
           </div>
         )}
 
-        {/* Custom Brush Cursor Circle */}
-        {(activeTool === 'mask_brush' || activeTool === 'mask_erase') && cursorPos && canvasRef.current && (
-          <div
-            style={{
-              position: 'absolute',
-              left: cursorPos.x,
-              top: cursorPos.y,
-              width: brushRadius * Math.min(canvasRef.current.clientWidth, canvasRef.current.clientHeight) * 2,
-              height: brushRadius * Math.min(canvasRef.current.clientWidth, canvasRef.current.clientHeight) * 2,
-              borderRadius: '50%',
-              border: `1.5px solid ${activeTool === 'mask_erase' ? '#60a5fa' : '#f87171'}`,
-              boxShadow: '0 0 0 1px rgba(0,0,0,0.75)',
-              transform: 'translate(-50%, -50%)',
-              pointerEvents: 'none',
-            }}
-          />
-        )}
+        {/* Pro Dual-Ring Brush Cursor (Outer = Size, Inner Dashed = Feather Core) */}
+        {(activeTool === 'mask_brush' || activeTool === 'mask_erase') && cursorPos && canvasRef.current && (() => {
+          const outerD = brushRadius * Math.min(canvasRef.current.clientWidth, canvasRef.current.clientHeight) * 2;
+          const innerD = Math.max(4, outerD * (1 - Math.min(0.95, Math.max(0, brushFeather))));
+          const isErasing = activeTool === 'mask_erase' ? !altHeld : altHeld;
+          const ringColor = isErasing ? '#60a5fa' : '#f87171';
+          return (
+            <div
+              style={{
+                position: 'absolute',
+                left: cursorPos.x,
+                top: cursorPos.y,
+                width: outerD,
+                height: outerD,
+                borderRadius: '50%',
+                border: `1.5px solid ${ringColor}`,
+                boxShadow: '0 0 0 1px rgba(0,0,0,0.75)',
+                transform: 'translate(-50%, -50%)',
+                pointerEvents: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 30,
+              }}
+            >
+              {/* Inner feather core ring */}
+              <div
+                style={{
+                  width: innerD,
+                  height: innerD,
+                  borderRadius: '50%',
+                  border: `1px dashed ${ringColor}`,
+                  opacity: 0.78,
+                }}
+              />
+              {/* Center + / - sign */}
+              <span
+                style={{
+                  position: 'absolute',
+                  color: ringColor,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  textShadow: '0 1px 2px #000',
+                  lineHeight: 1,
+                }}
+              >
+                {isErasing ? '−' : '+'}
+              </span>
+              {/* Live floating HUD pill when scrolling Size / Feather / Flow */}
+              {brushHud && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    marginTop: 8,
+                    background: 'rgba(18, 18, 18, 0.92)',
+                    border: '1px solid var(--accent)',
+                    color: 'var(--accent)',
+                    padding: '2px 7px',
+                    borderRadius: 4,
+                    fontSize: 10.5,
+                    fontFamily: 'var(--font-mono)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {brushHud}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* UNDER-IMAGE QUICK CROP & HORIZON SHORTCUT BAR */}

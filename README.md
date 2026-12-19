@@ -103,7 +103,8 @@ One-click downloads from public Hugging Face repositories with live MB/s progres
 | `Enter` / `Space` | Open photo in **Develop** / Toggle `Fit ↔ 150%` zoom | `Home` / `End` | Jump to first / last photo |
 | `G` / `D` | Switch to **Browse** / **Develop** | `Z` / `+` / `-` / `0` | Zoom toggle / In / Out / Fit |
 | `R` / `H` | Interactive **Crop** / **Horizon Level Line** | `\` / `S` | Before-After / Split-Screen Curtain |
-| `O` / `J` | Ruby Mask Overlay / Highlight-Shadow Clipping | `[` / `]` | Decrease / Increase Mask Brush size |
+| `O` / `J` | Ruby Mask Overlay / Highlight-Shadow Clipping | `B` / `Alt-hold` | Toggle Mask Brush / Temporary Eraser |
+| `Scroll` / `Ctrl+Scroll` | Mask Brush **Size** (`[` / `]`) | `Shift+Scroll` / `Alt+Scroll` | Mask Brush **Feather** (`Shift+[` / `]`) / **Flow** |
 | `1` – `5` / `6` – `9` | Star Ratings / Color Labels | `P` / `X` / `U` | Pick / Reject / Unflag |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo | `Ctrl+Shift+C` / `V` | Copy / Paste Develop Settings |
 | `Ctrl+A` / `Ctrl+E` | Select All (Browse) / Open Batch Export | `Double-Click Slider` | Reset slider to default |

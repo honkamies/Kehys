@@ -160,10 +160,32 @@ export const App: React.FC = () => {
         s.setActiveTool(s.activeTool === 'crop' ? 'hand' : 'crop');
       } else if (key === 'h' && s.module === 'develop') {
         s.setActiveTool(s.activeTool === 'horizon' ? 'hand' : 'horizon');
-      } else if (key === '[' && (s.activeTool === 'mask_brush' || s.activeTool === 'mask_erase')) {
-        s.setBrushParams({ radius: Math.max(0.01, s.brushRadius - 0.015) });
-      } else if (key === ']' && (s.activeTool === 'mask_brush' || s.activeTool === 'mask_erase')) {
-        s.setBrushParams({ radius: Math.min(0.25, s.brushRadius + 0.015) });
+      } else if (key === 'b' && s.module === 'develop') {
+        if (s.activeTool === 'mask_brush') {
+          s.setActiveTool('hand');
+        } else {
+          if (!s.activeMaskId) {
+            s.addMaskLayer('Brush Mask', {
+              id: `c_${Date.now()}`,
+              op: 'add',
+              shape: { kind: 'brush', strokes: [] },
+            });
+          }
+          s.setShowMaskOverlay(true);
+          s.setActiveTool('mask_brush');
+        }
+      } else if ((e.key === '[' || e.key === '{') && (s.activeTool === 'mask_brush' || s.activeTool === 'mask_erase')) {
+        if (e.shiftKey || e.key === '{') {
+          s.setBrushParams({ feather: Math.max(0, +(s.brushFeather - 0.08).toFixed(2)) });
+        } else {
+          s.setBrushParams({ radius: Math.max(0.008, +(s.brushRadius - 0.012).toFixed(3)) });
+        }
+      } else if ((e.key === ']' || e.key === '}') && (s.activeTool === 'mask_brush' || s.activeTool === 'mask_erase')) {
+        if (e.shiftKey || e.key === '}') {
+          s.setBrushParams({ feather: Math.min(1, +(s.brushFeather + 0.08).toFixed(2)) });
+        } else {
+          s.setBrushParams({ radius: Math.min(0.28, +(s.brushRadius + 0.012).toFixed(3)) });
+        }
       } else if (key >= '1' && key <= '5') {
         s.setRatingForSelected(parseInt(key, 10));
       } else if (key === '6') {
