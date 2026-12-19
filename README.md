@@ -1,0 +1,139 @@
+# Kehys RAW
+
+> **A blazing-fast, catalog-free Lightroom replacement built in Rust, WebGL2 & local ONNX AI.**
+> *Kehys* (Finnish for *Frame*) reads photos directly from your folders, runs 60 FPS GPU-accelerated non-destructive editing, and powers local AI denoising & AI masking with zero subscriptions, zero cloud lock-in, and zero catalog files.
+
+[![Build Windows & macOS](https://github.com/honkamies/Kehys/actions/workflows/build.yml/badge.svg)](https://github.com/honkamies/Kehys/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-e5a93c.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Core-Rust%20%2B%20Rayon%20%2B%20Tauri%20v2-orange.svg)](https://www.rust-lang.org/)
+[![AI](https://img.shields.io/badge/Local%20AI-ONNX%20DirectML%20%2F%20CoreML-4ade80.svg)](https://onnxruntime.ai/)
+
+![Kehys RAW Develop Darkroom](docs/screenshots/develop.png)
+
+---
+
+## Why Kehys RAW?
+
+Modern RAW editors shouldn't force you into a fragile gigabyte catalog database, sluggish single-threaded previews, or monthly cloud subscriptions just to denoise a high-ISO shot. **Kehys RAW** is engineered from the ground up for photographers who want **instant folder access, real multi-core Rust speed, and full creative control**:
+
+- **No Catalog. Ever.** Browse your real OS folder hierarchy and drives directly. Every edit, rating, flag, color label, and mask layer lives in a lightweight human-readable `.kehys.json` sidecar right beside your photo. Move, rename, or back up folders in Explorer/Finder and your edits always follow.
+- **★ Per-Slider Develop Favorites (A First-of-Its-Kind Darkroom Workflow):** Tired of scrolling through 7 collapsible panels to tweak *Exposure*, *Clarity*, *AI Denoise*, *Sharpening*, and *Vignette* on every photo? Hover **any individual slider or toggle** across Develop and click **★** to pin it into your personal **★ Favorites** panel at the very top—complete with ↑/↓ custom ordering.
+- **All-Core Batched RAW Preview Engine:** Saturates all logical CPU cores (tested on 32-thread workstations via `rayon`) and extracts embedded camera JPEG previews + EXIF from only the first 3.5 MB header (~1–3 ms per RAW) without reading full 50 MB RAWs or diving into subfolders.
+- **100% Free, Local, Account-Free AI Denoise & AI Masking:** Powered natively by Rust `ort` (ONNX Runtime) with **DirectML** (Windows DX12 GPU) and **CoreML** (macOS Apple Silicon / Neural Engine) acceleration—downloading open-source Hugging Face weights directly with built-in ETag update checks and zero accounts required.
+- **60 FPS WebGL2 Darkroom + 32-Bit Float Rust Export Parity:** Interactive GPU fragment shaders drive live editing, RGB histogram, and multi-layer masking at 60 FPS, while a parallel Rust `f32` pipeline renders full-sensor-resolution exports up to 16-bit archival TIFF.
+
+---
+
+## Screenshots
+
+### Direct Filesystem Browse (Zero Catalog)
+Real OS drive labels, Favorites pinning, non-recursive folder photo counts, all-core batched preview generation, RAW/sidecar badges, star/flag/color culling, and EXIF inspector:
+![Kehys RAW Browse](docs/screenshots/browse.png)
+
+### Free Local AI Models Manager (ONNX — No Account Required)
+One-click downloads from public Hugging Face repositories with live MB/s progress, cancellation, and cryptographic ETag update checking:
+![Kehys RAW AI Models](docs/screenshots/ai-models.png)
+
+---
+
+## Key Features
+
+### 1. Browse & Culling (Direct Filesystem)
+- **Zero-Catalog Folder Tree:** Quick Access, real OS drive volume labels (`Photos SSD (D:)`, `Backup NAS (E:)`, macOS volumes), **Favorites** pinning, and asynchronous non-recursive photo counts per folder.
+- **Strict Active-Folder Loading:** Never dives into subfolders or stalls on massive nested trees; switching folders immediately cancels any in-flight preview batch.
+- **Fast Culling & Filtering:** Filter by filename/camera, minimum star rating (`1`–`5`), Pick/Reject flags (`P`/`X`/`U`), color labels (`6`–`9`), RAW-only toggle, sort order, and thumbnail size.
+- **Batch Copy/Paste Settings:** Copy Develop settings (`Ctrl+Shift+C`) and paste across any multi-selected set of photos (`Ctrl+Shift+V`).
+
+### 2. Develop Darkroom (60 FPS WebGL2)
+- **★ Per-Slider Favorites:** Pin & reorder any individual control from Basic, Presence, Detail/AI Denoise, Effects, or Crop into your custom top panel.
+- **Under-Image Crop & Horizon Shortcut Bar:** Interactive on-canvas Crop Box (`R`) with aspect presets (`Free`, `Orig`, `3:2`, `4:5`, `16:9`, `1:1`), **Draw-Horizon-Line Auto-Leveler**, live straighten slider with alignment grid, 90° rotate, flip H/V, and perspective keystone correction.
+- **Tone & Color:** **Brilliance AI** (adaptive shadow lift + highlight protection + vibrance), Temperature, Tint, Exposure (`±5 EV`), Contrast, Highlights, Shadows, Whites, Blacks.
+- **Presence & Curves:** Texture, Clarity, Dehaze, Vibrance, Saturation, and an interactive **RGB / R / G / B Spline Tone Curve** (monotone Fritsch-Carlson cubic Hermite LUT).
+- **Color Grading & Selective Color:** 8-band **HSL Mixer** (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta) + **3-Way Color Grading Wheels** (Shadows, Midtones, Highlights + Balance).
+- **Effects & Finishing:** Black & White conversion, Dynamic Contrast, Orton Glow, Vignette (Amount / Midpoint / Feather), Film Grain, and Edge-Masked Unsharp Mask Sharpening.
+- **Pro Inspection Tools:** Live RGB + Luminance Histogram with Shadow/Highlight Clipping warnings (`J`), Before/After toggle (`\`), draggable Split-Screen curtain, Zoom (`Fit` / `150%` / `250%` / wheel) & Pan, 11 built-in studio presets + save custom presets, and a synchronized bottom filmstrip.
+
+### 3. Non-Destructive Multi-Layer Masking & Local AI
+- **Unlimited Mask Layers:** Independent local Exposure, Contrast, Highlights, Shadows, Temperature, Tint, Saturation, Clarity, Dehaze, and Sharpness per layer, with Opacity, Invert, and Ruby Mask Overlay (`O`).
+- **Manual & Parametric Masks:** Linear Gradient, Radial Gradient, Pressure-Smooth Brush & Eraser (stored as compact vector strokes in `.kehys.json`), full-res GPU **Luminosity Range**, and **Color Range** masks.
+- **Free Local AI Models (ONNX Runtime — DirectML / CoreML / CPU):**
+  | Model | Role | License | Size |
+  | :--- | :--- | :--- | :--- |
+  | **SCUNet Real PSNR** | Blind high-ISO photo denoising (natural texture) via 512×512 cosine-feathered tiling | Apache-2.0 | ~72 MB |
+  | **SCUNet Real GAN** | Perceptual crisp high-ISO denoising | Apache-2.0 | ~72 MB |
+  | **BiRefNet Lite** | One-click **AI Subject & Background** matting (fine hair & edges) | MIT | ~224 MB |
+  | **SegFormer-B2 (ADE20K)** | One-click **AI Sky, Water, Foliage, Architecture & Person** masks | Apache-2.0 | ~105 MB |
+  | **MobileSAM** | Interactive **Super Select AI** click-to-mask (`+` add / `-` exclude points) | MIT / Apache-2.0 | ~45 MB |
+
+  *Works immediately offline too:* includes an instant edge-aware YCbCr classical denoiser and fast heuristic mask fallback even before downloading any AI weights.
+
+### 4. Full-Resolution Batch Export (Rust `f32` + `rayon`)
+- **Formats:** JPEG (custom quality 50–100), Lossless PNG, 8-bit TIFF, **16-bit Archival TIFF**, and WebP.
+- **Sizing & Delivery:** Full native resolution, Fit Long Edge, Fit Width/Height, or Percentage with **Lanczos3** resampling + Output Sharpening (Screen / Print).
+- **Batch Workflow:** Naming templates (`{orig}`, `{date}`, `{seq}`, `{camera}`), subfolder creation, conflict handling (`rename` / `overwrite` / `skip`), optional text watermark, live progress bar, and instant cancel.
+
+---
+
+## Technical Architecture
+
+| Layer | Technology | Responsibility |
+| :--- | :--- | :--- |
+| **Native Host & Engine** | **Rust** + **Tauri v2** | Direct OS filesystem, RAW decoding, multi-core `rayon` thumbnail/export workers, custom async `luminary://` streaming protocol, `.kehys.json` sidecar I/O |
+| **RAW Decoding & EXIF** | `rawler 0.8` + `kamadak-exif` + fast 3.5 MB JPEG header scanner | Supports `.CR2`, `.CR3`, `.NEF`, `.NRW`, `.ARW`, `.DNG`, `.RAF`, `.ORF`, `.RW2`, `.PEF`, `.SRW`, `.3FR`, `.IIQ`, plus `.JPG`, `.PNG`, `.TIF`, `.WEBP`, `.BMP` |
+| **Local AI Inference** | `ort 2.0` (ONNX Runtime) + `ndarray` | Hardware-accelerated **DirectML** (Windows DX12), **CoreML** (macOS Apple Silicon), and CPU fallback |
+| **Live Viewport** | **WebGL2** (3-pass ping-pong GLSL ES 3.00 shaders) | 60 FPS Develop rendering, 1D Curve LUT texture, live multi-layer mask compositing, histogram readback |
+| **UI & State** | **TypeScript + React 19 + Zustand + Vite** | Studio neutral-gray darkroom UI inside native OS WebView (WebView2 on Windows, WebKit on macOS) |
+
+---
+
+## Keyboard Shortcuts
+
+| Key | Action | Key | Action |
+| :--- | :--- | :--- | :--- |
+| `G` | Switch to **Browse** | `1` – `5` | Set Star Rating |
+| `D` | Switch to **Develop** | `6` – `9` | Color Labels (Red / Yellow / Green / Blue) |
+| `\` | Toggle Before / After | `P` / `X` / `U` | Pick / Reject / Unflag |
+| `R` | Toggle Interactive **Crop** (`Enter` to apply) | `←` / `→` | Previous / Next Photo |
+| `O` | Toggle Ruby Mask Overlay | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
+| `J` | Toggle Highlight/Shadow Clipping | `Ctrl+Shift+C` / `V` | Copy / Paste Develop Settings |
+| `Ctrl+E` | Open Batch Export | `Double-Click Slider` | Reset slider to default |
+
+---
+
+## Building & Running from Source
+
+### Prerequisites
+- **Rust** (stable toolchain via [rustup](https://rustup.rs/))
+- **Node.js** 20+ (LTS)
+- **Windows:** Visual Studio Build Tools (MSVC) & Edge WebView2 (pre-installed on Windows 10/11)
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`)
+
+### Development Run
+```bash
+git clone https://github.com/honkamies/Kehys.git
+cd Kehys
+npm install
+npm run tauri dev
+```
+*(On Windows PowerShell, you can also run `.\run-dev.ps1`.)*
+
+### Production Installer Build (Windows `.msi`/`.exe` or macOS `.dmg`/`.app`)
+```bash
+npm run tauri build
+```
+
+### Run Rust Engine Tests
+```bash
+cd src-tauri
+cargo test --locked
+```
+
+---
+
+## Roadmap & Progress
+
+Live development milestones and Phase 6 polish items (Spot Healing Brush, White Balance Eyedropper, draggable gradient pins, Export Presets, and macOS/Windows release installers) are tracked in [PLAN.md](PLAN.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

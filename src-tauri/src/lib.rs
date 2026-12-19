@@ -1,0 +1,387 @@
+pub mod ai_mask;
+pub mod denoise;
+pub mod export;
+pub mod fs_browser;
+pub mod media;
+pub mod models;
+pub mod pipeline;
+pub mod recipe;
+pub mod sidecar;
+pub mod thumb_worker;
+
+use crate::ai_mask::generate_ai_mask;
+use crate::denoise::get_or_compute_ai_denoise_preview;
+use crate::export::{cancel_export, run_batch_export, ExportConfig};
+use crate::fs_browser::{
+    count_folder_media_batch, get_quick_roots, list_subfolders, scan_folder_media, ExifSummary,
+    FolderNode, MediaItem,
+};
+use crate::media::{get_develop_preview_jpeg, get_thumbnail_jpeg, read_exif_summary};
+use crate::models::{
+    cancel_model_download, check_model_updates, delete_model, download_model, model_registry,
+    models_root_dir, AiModelInfo,
+};
+use crate::recipe::{EditRecipe, SamPoint};
+use crate::sidecar::{delete_sidecar, load_mask_png, load_recipe, save_recipe};
+use crate::thumb_worker::{cancel_active_thumb_job, start_folder_thumb_job};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+use tauri::http::{Response, StatusCode};
+use tauri::AppHandle;
+
+#[tauri::command]
+fn cmd_get_quick_roots() -> Vec<FolderNode> {
+    get_quick_roots()
+}
+
+#[tauri::command]
+async fn cmd_list_subfolders(path: String) -> Result<Vec<FolderNode>, String> {
+    tokio::task::spawn_blocking(move || list_subfolders(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_count_folder_items(folders: Vec<String>) -> Result<HashMap<String, usize>, String> {
+    tokio::task::spawn_blocking(move || count_folder_media_batch(&folders))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_scan_folder(path: String, thumb_size: Option<u32>) -> Result<Vec<MediaItem>, String> {
+    let sz = thumb_size.unwrap_or(420);
+    tokio::task::spawn_blocking(move || scan_folder_media(&path, sz))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cmd_start_folder_thumbs(
+    app: AppHandle,
+    job_id: u64,
+    folder: String,
+    paths: Vec<String>,
+    thumb_size: Option<u32>,
+) -> u64 {
+    start_folder_thumb_job(app, job_id, folder, paths, thumb_size.unwrap_or(420))
+}
+
+#[tauri::command]
+fn cmd_cancel_folder_thumbs() {
+    cancel_active_thumb_job();
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExifAndDims {
+    exif: ExifSummary,
+    width: u32,
+    height: u32,
+}
+
+#[tauri::command]
+async fn cmd_read_photo_exif(path: String) -> Result<ExifAndDims, String> {
+    tokio::task::spawn_blocking(move || {
+        let (exif, (width, height)) = read_exif_summary(Path::new(&path));
+        ExifAndDims {
+            exif,
+            width,
+            height,
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_load_recipe(path: String) -> EditRecipe {
+    load_recipe(Path::new(&path))
+}
+
+#[tauri::command]
+fn cmd_save_recipe(path: String, recipe: EditRecipe) -> Result<(), String> {
+    save_recipe(Path::new(&path), &recipe)
+}
+
+#[tauri::command]
+fn cmd_reset_recipe(path: String) -> Result<EditRecipe, String> {
+    delete_sidecar(Path::new(&path))?;
+    Ok(EditRecipe::default())
+}
+
+#[tauri::command]
+fn cmd_list_ai_models() -> Vec<AiModelInfo> {
+    model_registry()
+}
+
+#[tauri::command]
+async fn cmd_download_ai_model(app: AppHandle, model_id: String) -> Result<(), String> {
+    download_model(app, model_id).await
+}
+
+#[tauri::command]
+fn cmd_cancel_ai_model_download() {
+    cancel_model_download();
+}
+
+#[tauri::command]
+async fn cmd_check_ai_model_updates() -> Result<HashMap<String, bool>, String> {
+    check_model_updates().await
+}
+
+#[tauri::command]
+fn cmd_get_models_dir() -> String {
+    models_root_dir().to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn cmd_delete_ai_model(model_id: String) -> Result<(), String> {
+    delete_model(&model_id)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AiMaskResult {
+    width: u32,
+    height: u32,
+    engine: String,
+    mask_id: String,
+}
+
+#[tauri::command]
+async fn cmd_generate_ai_mask(
+    photo_path: String,
+    mask_id: String,
+    ai_kind: String,
+    points: Option<Vec<SamPoint>>,
+    expand: f32,
+    feather: f32,
+) -> Result<AiMaskResult, String> {
+    let mid = mask_id.clone();
+    let (w, h, engine) = tokio::task::spawn_blocking(move || {
+        generate_ai_mask(
+            Path::new(&photo_path),
+            &mid,
+            &ai_kind,
+            points.as_deref(),
+            expand,
+            feather,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(AiMaskResult {
+        width: w,
+        height: h,
+        engine,
+        mask_id,
+    })
+}
+
+#[tauri::command]
+async fn cmd_prepare_ai_denoise(
+    photo_path: String,
+    model_id: String,
+    max_dim: u32,
+) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || {
+        get_or_compute_ai_denoise_preview(Path::new(&photo_path), &model_id, max_dim).map(|_| true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_export_batch(
+    app: AppHandle,
+    job_id: String,
+    paths: Vec<String>,
+    config: ExportConfig,
+) -> Result<Vec<String>, String> {
+    run_batch_export(app, job_id, paths, config).await
+}
+
+#[tauri::command]
+fn cmd_cancel_export() {
+    cancel_export();
+}
+
+#[tauri::command]
+fn cmd_get_system_capabilities() -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    map.insert("platform".to_string(), std::env::consts::OS.to_string());
+    map.insert(
+        "cpuThreads".to_string(),
+        rayon::current_num_threads().to_string(),
+    );
+    map.insert(
+        "onnxEnabled".to_string(),
+        cfg!(feature = "ai-onnx").to_string(),
+    );
+    map.insert(
+        "gpuProvider".to_string(),
+        if cfg!(target_os = "windows") && cfg!(feature = "ai-onnx") {
+            "DirectML (DX12 GPU) / CPU Fallback".to_string()
+        } else if cfg!(target_os = "macos") && cfg!(feature = "ai-onnx") {
+            "CoreML (Apple Neural Engine / GPU) / CPU Fallback".to_string()
+        } else {
+            "CPU".to_string()
+        },
+    );
+    map
+}
+
+fn parse_query_params(query: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if let Ok(dec) = urlencoding::decode(v) {
+                map.insert(k.to_string(), dec.into_owned());
+            }
+        }
+    }
+    map
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("luminary", |_ctx, request, responder| {
+            let uri = request.uri().clone();
+            rayon::spawn(move || {
+                let path_route = uri.path().trim_matches('/');
+                let route = if !path_route.is_empty() {
+                    path_route
+                } else {
+                    uri.host().unwrap_or("")
+                };
+                let query = uri.query().unwrap_or("");
+                let params = parse_query_params(query);
+
+                let response = match route {
+                    "thumb" => {
+                        let path = params.get("path").cloned().unwrap_or_default();
+                        let size = params
+                            .get("size")
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .unwrap_or(420);
+                        match get_thumbnail_jpeg(Path::new(&path), size) {
+                            Ok(bytes) => Response::builder()
+                                .status(StatusCode::OK)
+                                .header("Content-Type", "image/jpeg")
+                                .header("Access-Control-Allow-Origin", "*")
+                                .header("Cache-Control", "max-age=3600")
+                                .body(bytes)
+                                .unwrap(),
+                            Err(err) => Response::builder()
+                                .status(StatusCode::NOT_FOUND)
+                                .header("Access-Control-Allow-Origin", "*")
+                                .body(err.into_bytes())
+                                .unwrap(),
+                        }
+                    }
+                    "preview" => {
+                        let path = params.get("path").cloned().unwrap_or_default();
+                        let size = params
+                            .get("size")
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .unwrap_or(2048);
+                        match get_develop_preview_jpeg(Path::new(&path), size) {
+                            Ok(bytes) => Response::builder()
+                                .status(StatusCode::OK)
+                                .header("Content-Type", "image/jpeg")
+                                .header("Access-Control-Allow-Origin", "*")
+                                .body(bytes)
+                                .unwrap(),
+                            Err(err) => Response::builder()
+                                .status(StatusCode::NOT_FOUND)
+                                .header("Access-Control-Allow-Origin", "*")
+                                .body(err.into_bytes())
+                                .unwrap(),
+                        }
+                    }
+                    "denoise" => {
+                        let path = params.get("path").cloned().unwrap_or_default();
+                        let model = params
+                            .get("model")
+                            .cloned()
+                            .unwrap_or_else(|| "scunet_psnr".to_string());
+                        let size = params
+                            .get("size")
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .unwrap_or(2048);
+                        match get_or_compute_ai_denoise_preview(Path::new(&path), &model, size) {
+                            Ok(bytes) => Response::builder()
+                                .status(StatusCode::OK)
+                                .header("Content-Type", "image/jpeg")
+                                .header("Access-Control-Allow-Origin", "*")
+                                .body(bytes)
+                                .unwrap(),
+                            Err(err) => Response::builder()
+                                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                                .header("Access-Control-Allow-Origin", "*")
+                                .body(err.into_bytes())
+                                .unwrap(),
+                        }
+                    }
+                    "mask" => {
+                        let path = params.get("path").cloned().unwrap_or_default();
+                        let id = params.get("id").cloned().unwrap_or_default();
+                        if let Some(mask_img) = load_mask_png(Path::new(&path), &id) {
+                            let dyn_img = image::DynamicImage::ImageLuma8(mask_img);
+                            if let Ok(bytes) = crate::media::encode_png_bytes(&dyn_img) {
+                                responder.respond(
+                                    Response::builder()
+                                        .status(StatusCode::OK)
+                                        .header("Content-Type", "image/png")
+                                        .header("Access-Control-Allow-Origin", "*")
+                                        .body(bytes)
+                                        .unwrap(),
+                                );
+                                return;
+                            }
+                        }
+                        Response::builder()
+                            .status(StatusCode::NOT_FOUND)
+                            .header("Access-Control-Allow-Origin", "*")
+                            .body(b"Mask not found".to_vec())
+                            .unwrap()
+                    }
+                    _ => Response::builder()
+                        .status(StatusCode::BAD_REQUEST)
+                        .body(b"Unknown luminary route".to_vec())
+                        .unwrap(),
+                };
+                responder.respond(response);
+            });
+        })
+        .invoke_handler(tauri::generate_handler![
+            cmd_get_quick_roots,
+            cmd_list_subfolders,
+            cmd_count_folder_items,
+            cmd_scan_folder,
+            cmd_start_folder_thumbs,
+            cmd_cancel_folder_thumbs,
+            cmd_read_photo_exif,
+            cmd_load_recipe,
+            cmd_save_recipe,
+            cmd_reset_recipe,
+            cmd_list_ai_models,
+            cmd_download_ai_model,
+            cmd_cancel_ai_model_download,
+            cmd_check_ai_model_updates,
+            cmd_get_models_dir,
+            cmd_delete_ai_model,
+            cmd_generate_ai_mask,
+            cmd_prepare_ai_denoise,
+            cmd_export_batch,
+            cmd_cancel_export,
+            cmd_get_system_capabilities,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Kehys RAW");
+}

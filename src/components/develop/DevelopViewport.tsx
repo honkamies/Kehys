@@ -1,0 +1,1219 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  Compass,
+  Crop,
+  Eye,
+  FlipHorizontal,
+  FlipVertical,
+  Hand,
+  Maximize2,
+  RotateCcw,
+  RotateCw,
+  SplitSquareHorizontal,
+  ZoomIn,
+} from 'lucide-react';
+import { buildMediaUrl, generateAiMask } from '../../api/tauri';
+import { DevelopEngine } from '../../gl/DevelopEngine';
+import { useAppStore } from '../../store/appStore';
+import { createDefaultRecipe } from '../../types/edit';
+
+type CropDragMode = 'move' | 'nw' | 'ne' | 'sw' | 'se';
+type AspectPreset = 'free' | 'orig' | '3:2' | '4:5' | '16:9' | '1:1';
+
+const ASPECT_PRESETS: { id: AspectPreset; label: string; ratio: number | null }[] = [
+  { id: 'free', label: 'Free', ratio: null },
+  { id: 'orig', label: 'Orig', ratio: -1 },
+  { id: '3:2', label: '3:2', ratio: 3 / 2 },
+  { id: '4:5', label: '4:5', ratio: 4 / 5 },
+  { id: '16:9', label: '16:9', ratio: 16 / 9 },
+  { id: '1:1', label: '1:1', ratio: 1 },
+];
+
+export const DevelopViewport: React.FC = () => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<DevelopEngine | null>(null);
+  const lastHistTime = useRef(0);
+
+  const {
+    activePath,
+    mediaItems,
+    recipe,
+    activeTool,
+    setActiveTool,
+    activeMaskId,
+    brushRadius,
+    brushFeather,
+    brushFlow,
+    showMaskOverlay,
+    setShowMaskOverlay,
+    showClipping,
+    beforeAfterMode,
+    setBeforeAfterMode,
+    splitPos,
+    setSplitPos,
+    zoom,
+    setZoom,
+    setHistogram,
+    updateRecipe,
+    patchRecipe,
+    commitHistoryPoint,
+    selectPhoto,
+    stepPhoto,
+    maskRefreshNonce,
+    bumpMaskRefresh,
+    setStatusMessage,
+  } = useAppStore();
+
+  const [loadingImg, setLoadingImg] = useState(false);
+  const [imgVersion, setImgVersion] = useState(0);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [draggingPan, setDraggingPan] = useState(false);
+  const [draggingSplit, setDraggingSplit] = useState(false);
+  const panStart = useRef({ mx: 0, my: 0, px: 0, py: 0 });
+
+  // Brush / Gradient drag state
+  const drawingMaskRef = useRef(false);
+  const gradStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
+
+  // Crop & Horizon interactive state
+  const [aspectPreset, setAspectPreset] = useState<AspectPreset>('free');
+  const [aligningHorizon, setAligningHorizon] = useState(false);
+  const [horizonLine, setHorizonLine] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const [canvasBox, setCanvasBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  const cropDragRef = useRef<{
+    mode: CropDragMode;
+    startX: number;
+    startY: number;
+    orig: { x: number; y: number; w: number; h: number };
+  } | null>(null);
+
+  const snapshot = () => commitHistoryPoint(structuredClone(recipe));
+
+  // Measure canvas rectangle inside stage so Crop/Horizon overlays align pixel-accurately
+  const syncCanvasBox = () => {
+    const stage = stageRef.current;
+    const canvas = canvasRef.current;
+    if (!stage || !canvas) return;
+    const sr = stage.getBoundingClientRect();
+    const cr = canvas.getBoundingClientRect();
+    setCanvasBox({
+      left: cr.left - sr.left,
+      top: cr.top - sr.top,
+      width: cr.width,
+      height: cr.height,
+    });
+  };
+
+  useEffect(() => {
+    syncCanvasBox();
+    const obs = new ResizeObserver(syncCanvasBox);
+    if (stageRef.current) obs.observe(stageRef.current);
+    if (canvasRef.current) obs.observe(canvasRef.current);
+    return () => obs.disconnect();
+  }, [imgVersion, zoom, pan, activeTool, recipe.crop.rotate90]);
+
+  // Initialize WebGL2 engine once
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const engine = new DevelopEngine(canvas);
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Load high-res Develop preview image whenever activePath changes
+  useEffect(() => {
+    if (!activePath || !engineRef.current) return;
+    let cancelled = false;
+    setLoadingImg(true);
+    setPan({ x: 0, y: 0 });
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled || !engineRef.current) return;
+      engineRef.current.setBaseImage(img);
+      setLoadingImg(false);
+      setImgVersion((v) => v + 1);
+    };
+    img.onerror = () => {
+      if (!cancelled) {
+        setLoadingImg(false);
+        setStatusMessage(`Could not load preview for ${activePath}`);
+      }
+    };
+    img.src = buildMediaUrl('preview', { path: activePath, size: 2048 });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePath, setStatusMessage]);
+
+  // Load AI-denoised image when AI denoise is enabled
+  useEffect(() => {
+    if (!activePath || !engineRef.current) return;
+    if (!recipe.aiDenoiseEnabled) {
+      engineRef.current.setAiDenoiseImage(null);
+      setImgVersion((v) => v + 1);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled || !engineRef.current) return;
+      engineRef.current.setAiDenoiseImage(img);
+      setImgVersion((v) => v + 1);
+    };
+    img.src = buildMediaUrl('denoise', {
+      path: activePath,
+      model: recipe.aiDenoiseModel,
+      size: 2048,
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePath, recipe.aiDenoiseEnabled, recipe.aiDenoiseModel]);
+
+  // Load any AI mask PNGs referenced in recipe.masks
+  useEffect(() => {
+    if (!activePath || !engineRef.current) return;
+    for (const layer of recipe.masks) {
+      for (const comp of layer.components) {
+        if (comp.shape.kind === 'ai_mask') {
+          const mid = comp.shape.maskId;
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            engineRef.current?.setAiMaskImage(mid, img);
+            setImgVersion((v) => v + 1);
+          };
+          img.src = buildMediaUrl('mask', {
+            path: activePath,
+            id: mid,
+            t: maskRefreshNonce,
+          });
+        }
+      }
+    }
+  }, [activePath, recipe.masks, maskRefreshNonce]);
+
+  // Render WebGL2 frame whenever recipe or viewport state updates
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const now = performance.now();
+    const shouldHist = now - lastHistTime.current > 65;
+    if (shouldHist) lastHistTime.current = now;
+
+    const hist = engine.render(recipe, {
+      activeMaskId,
+      showMaskOverlay,
+      showClipping,
+      beforeAfterMode,
+      splitPos,
+      bypassCrop: activeTool === 'crop',
+      computeHistogram: shouldHist,
+    });
+    if (hist) setHistogram(hist);
+    requestAnimationFrame(syncCanvasBox);
+  }, [
+    recipe,
+    imgVersion,
+    activeMaskId,
+    showMaskOverlay,
+    showClipping,
+    beforeAfterMode,
+    splitPos,
+    activeTool,
+    setHistogram,
+  ]);
+
+  const getNormCanvasCoords = (e: React.PointerEvent): { x: number; y: number } | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
+      y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const applyAspectPreset = (preset: AspectPreset) => {
+    setAspectPreset(preset);
+    if (activeTool !== 'crop') {
+      setZoom(0);
+      setPan({ x: 0, y: 0 });
+      setActiveTool('crop');
+    }
+    const spec = ASPECT_PRESETS.find((p) => p.id === preset);
+    if (!spec || spec.ratio === null) return;
+
+    const engine = engineRef.current;
+    const rot = ((recipe.crop.rotate90 % 360) + 360) % 360;
+    const imgW = engine ? (rot === 90 || rot === 270 ? engine.imageHeight : engine.imageWidth) : 3;
+    const imgH = engine ? (rot === 90 || rot === 270 ? engine.imageWidth : engine.imageHeight) : 2;
+    const imgAspect = imgW / Math.max(1, imgH);
+
+    if (spec.ratio === -1) {
+      // Original aspect ratio reset to full frame
+      snapshot();
+      patchRecipe({ crop: { ...recipe.crop, x: 0, y: 0, w: 1, h: 1 } });
+      return;
+    }
+
+    const target = spec.ratio;
+    let w = 1;
+    let h = 1;
+    if (target > imgAspect) {
+      w = 1;
+      h = imgAspect / target;
+    } else {
+      h = 1;
+      w = target / imgAspect;
+    }
+    snapshot();
+    patchRecipe({
+      crop: {
+        ...recipe.crop,
+        x: (1 - w) / 2,
+        y: (1 - h) / 2,
+        w,
+        h,
+      },
+    });
+  };
+
+  const startCropDrag = (mode: CropDragMode, e: React.PointerEvent) => {
+    e.stopPropagation();
+    const pt = getNormCanvasCoords(e);
+    if (!pt) return;
+    snapshot();
+    cropDragRef.current = {
+      mode,
+      startX: pt.x,
+      startY: pt.y,
+      orig: { x: recipe.crop.x, y: recipe.crop.y, w: recipe.crop.w, h: recipe.crop.h },
+    };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+
+  const updateCropDrag = (e: React.PointerEvent) => {
+    const drag = cropDragRef.current;
+    if (!drag) return;
+    const pt = getNormCanvasCoords(e);
+    if (!pt) return;
+    const dx = pt.x - drag.startX;
+    const dy = pt.y - drag.startY;
+    const o = drag.orig;
+    let { x, y, w, h } = o;
+    const minSz = 0.08;
+
+    if (drag.mode === 'move') {
+      x = Math.min(1 - o.w, Math.max(0, o.x + dx));
+      y = Math.min(1 - o.h, Math.max(0, o.y + dy));
+    } else if (drag.mode === 'nw') {
+      const nx = Math.min(o.x + o.w - minSz, Math.max(0, o.x + dx));
+      const ny = Math.min(o.y + o.h - minSz, Math.max(0, o.y + dy));
+      w = o.x + o.w - nx;
+      h = o.y + o.h - ny;
+      x = nx;
+      y = ny;
+    } else if (drag.mode === 'ne') {
+      const ny = Math.min(o.y + o.h - minSz, Math.max(0, o.y + dy));
+      w = Math.min(1 - o.x, Math.max(minSz, o.w + dx));
+      h = o.y + o.h - ny;
+      y = ny;
+    } else if (drag.mode === 'sw') {
+      const nx = Math.min(o.x + o.w - minSz, Math.max(0, o.x + dx));
+      w = o.x + o.w - nx;
+      h = Math.min(1 - o.y, Math.max(minSz, o.h + dy));
+      x = nx;
+    } else if (drag.mode === 'se') {
+      w = Math.min(1 - o.x, Math.max(minSz, o.w + dx));
+      h = Math.min(1 - o.y, Math.max(minSz, o.h + dy));
+    }
+
+    patchRecipe({ crop: { ...recipe.crop, x, y, w, h } });
+  };
+
+  const handleStagePointerDown = async (e: React.PointerEvent) => {
+    const stageRect = stageRef.current?.getBoundingClientRect();
+
+    // Horizon Ruler Tool: drag line along a tilted horizon to auto-level
+    if (activeTool === 'horizon' && stageRect) {
+      const x = e.clientX - stageRect.left;
+      const y = e.clientY - stageRect.top;
+      setHorizonLine({ x0: x, y0: y, x1: x, y1: y });
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      return;
+    }
+
+    const pt = getNormCanvasCoords(e);
+    if (!pt) return;
+
+    // SAM Click-to-Mask (Super Select AI)
+    if (activeTool === 'mask_sam' && activeMaskId && activePath) {
+      e.preventDefault();
+      const positive = e.button !== 2;
+      const layer = recipe.masks.find((m) => m.id === activeMaskId);
+      if (!layer) return;
+      const aiComp = layer.components.find((c) => c.shape.kind === 'ai_mask' && c.shape.aiKind === 'object');
+      const existingPts = aiComp && aiComp.shape.kind === 'ai_mask' ? aiComp.shape.points ?? [] : [];
+      const nextPts = [...existingPts, { x: pt.x, y: pt.y, positive }];
+      const maskId = aiComp && aiComp.shape.kind === 'ai_mask' ? aiComp.shape.maskId : `sam_${Date.now().toString(36)}`;
+
+      setStatusMessage('Running Super Select AI mask…');
+      try {
+        const res = await generateAiMask({
+          photoPath: activePath,
+          maskId,
+          aiKind: 'object',
+          points: nextPts,
+          expand: 0,
+          feather: 2,
+        });
+        updateRecipe((r) => {
+          const target = r.masks.find((m) => m.id === activeMaskId);
+          if (!target) return r;
+          const idx = target.components.findIndex((c) => c.shape.kind === 'ai_mask' && c.shape.aiKind === 'object');
+          const shape = {
+            kind: 'ai_mask' as const,
+            aiKind: 'object' as const,
+            maskId: res.maskId,
+            feather: 2,
+            expand: 0,
+            points: nextPts,
+          };
+          if (idx >= 0) {
+            target.components[idx].shape = shape;
+          } else {
+            target.components.push({ id: `c_${Date.now()}`, op: 'add', shape });
+          }
+          return r;
+        }, true);
+        bumpMaskRefresh();
+        setStatusMessage(`Super Select ready (${res.engine}) — Left-click add, Right-click subtract.`);
+      } catch (err) {
+        setStatusMessage(`Super Select error: ${String(err)}`);
+      }
+      return;
+    }
+
+    // Brush / Eraser painting on active Mask Layer
+    if ((activeTool === 'mask_brush' || activeTool === 'mask_erase') && activeMaskId) {
+      drawingMaskRef.current = true;
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      const isErase = activeTool === 'mask_erase';
+      updateRecipe((r) => {
+        const layer = r.masks.find((m) => m.id === activeMaskId);
+        if (!layer) return r;
+        let brushComp = layer.components.find((c) => c.shape.kind === 'brush');
+        if (!brushComp) {
+          brushComp = {
+            id: `c_${Date.now()}`,
+            op: 'add',
+            shape: { kind: 'brush', strokes: [] },
+          };
+          layer.components.push(brushComp);
+        }
+        if (brushComp.shape.kind === 'brush') {
+          brushComp.shape.strokes.push({
+            points: [pt],
+            radius: brushRadius,
+            feather: brushFeather,
+            flow: brushFlow,
+            erase: isErase,
+          });
+        }
+        return r;
+      }, true);
+      return;
+    }
+
+    // Linear or Radial Gradient drag
+    if ((activeTool === 'mask_linear' || activeTool === 'mask_radial') && activeMaskId) {
+      drawingMaskRef.current = true;
+      gradStartRef.current = pt;
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      updateRecipe((r) => {
+        const layer = r.masks.find((m) => m.id === activeMaskId);
+        if (!layer) return r;
+        if (activeTool === 'mask_linear') {
+          const existing = layer.components.find((c) => c.shape.kind === 'linear');
+          if (existing && existing.shape.kind === 'linear') {
+            existing.shape = { kind: 'linear', x0: pt.x, y0: pt.y, x1: pt.x + 0.01, y1: pt.y + 0.01 };
+          } else {
+            layer.components.push({
+              id: `c_${Date.now()}`,
+              op: 'add',
+              shape: { kind: 'linear', x0: pt.x, y0: pt.y, x1: pt.x + 0.01, y1: pt.y + 0.01 },
+            });
+          }
+        } else {
+          const existing = layer.components.find((c) => c.shape.kind === 'radial');
+          if (existing && existing.shape.kind === 'radial') {
+            existing.shape = {
+              kind: 'radial',
+              cx: pt.x,
+              cy: pt.y,
+              rx: 0.02,
+              ry: 0.02,
+              rotation: 0,
+              feather: 0.55,
+              invert: false,
+            };
+          } else {
+            layer.components.push({
+              id: `c_${Date.now()}`,
+              op: 'add',
+              shape: {
+                kind: 'radial',
+                cx: pt.x,
+                cy: pt.y,
+                rx: 0.02,
+                ry: 0.02,
+                rotation: 0,
+                feather: 0.55,
+                invert: false,
+              },
+            });
+          }
+        }
+        return r;
+      }, true);
+      return;
+    }
+
+    // Pan when zoomed in
+    if (zoom > 0) {
+      setDraggingPan(true);
+      panStart.current = { mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y };
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    }
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent) => {
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    if (stageRect) {
+      setCursorPos({ x: e.clientX - stageRect.left, y: e.clientY - stageRect.top });
+    }
+
+    if (horizonLine && stageRect) {
+      setHorizonLine({
+        ...horizonLine,
+        x1: e.clientX - stageRect.left,
+        y1: e.clientY - stageRect.top,
+      });
+      return;
+    }
+
+    if (cropDragRef.current) {
+      updateCropDrag(e);
+      return;
+    }
+
+    if (draggingSplit) {
+      const pt = getNormCanvasCoords(e);
+      if (pt) setSplitPos(pt.x);
+      return;
+    }
+
+    if (draggingPan) {
+      setPan({
+        x: panStart.current.px + (e.clientX - panStart.current.mx),
+        y: panStart.current.py + (e.clientY - panStart.current.my),
+      });
+      return;
+    }
+
+    if (!drawingMaskRef.current || !activeMaskId) return;
+    const pt = getNormCanvasCoords(e);
+    if (!pt) return;
+
+    if (activeTool === 'mask_brush' || activeTool === 'mask_erase') {
+      updateRecipe((r) => {
+        const layer = r.masks.find((m) => m.id === activeMaskId);
+        const brushComp = layer?.components.find((c) => c.shape.kind === 'brush');
+        if (brushComp && brushComp.shape.kind === 'brush' && brushComp.shape.strokes.length > 0) {
+          const st = brushComp.shape.strokes[brushComp.shape.strokes.length - 1];
+          const last = st.points[st.points.length - 1];
+          if (!last || Math.hypot(last.x - pt.x, last.y - pt.y) > 0.004) {
+            st.points.push(pt);
+          }
+        }
+        return r;
+      });
+    } else if (activeTool === 'mask_linear' && gradStartRef.current) {
+      const s = gradStartRef.current;
+      updateRecipe((r) => {
+        const layer = r.masks.find((m) => m.id === activeMaskId);
+        const comp = layer?.components.find((c) => c.shape.kind === 'linear');
+        if (comp && comp.shape.kind === 'linear') {
+          comp.shape.x0 = s.x;
+          comp.shape.y0 = s.y;
+          comp.shape.x1 = pt.x;
+          comp.shape.y1 = pt.y;
+        }
+        return r;
+      });
+    } else if (activeTool === 'mask_radial' && gradStartRef.current) {
+      const s = gradStartRef.current;
+      updateRecipe((r) => {
+        const layer = r.masks.find((m) => m.id === activeMaskId);
+        const comp = layer?.components.find((c) => c.shape.kind === 'radial');
+        if (comp && comp.shape.kind === 'radial') {
+          comp.shape.rx = Math.max(0.02, Math.abs(pt.x - s.x));
+          comp.shape.ry = Math.max(0.02, Math.abs(pt.y - s.y));
+        }
+        return r;
+      });
+    }
+  };
+
+  const handleStagePointerUp = () => {
+    if (horizonLine) {
+      const dx = horizonLine.x1 - horizonLine.x0;
+      const dy = horizonLine.y1 - horizonLine.y0;
+      if (Math.hypot(dx, dy) > 12) {
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+        // Support dragging either left-to-right or right-to-left, or vertical lines
+        if (deg > 90) deg -= 180;
+        if (deg < -90) deg += 180;
+        if (Math.abs(deg) > 45) {
+          deg = deg > 0 ? deg - 90 : deg + 90;
+        }
+        const nextAngle = Math.max(-45, Math.min(45, +(recipe.crop.straighten - deg).toFixed(2)));
+        snapshot();
+        patchRecipe({ crop: { ...recipe.crop, straighten: nextAngle } });
+        setStatusMessage(`Horizon leveled to ${nextAngle.toFixed(1)}°`);
+      }
+      setHorizonLine(null);
+      setActiveTool('hand');
+    }
+
+    cropDragRef.current = null;
+    setDraggingPan(false);
+    setDraggingSplit(false);
+    drawingMaskRef.current = false;
+    gradStartRef.current = null;
+  };
+
+  const cropModified =
+    recipe.crop.straighten !== 0 ||
+    recipe.crop.rotate90 !== 0 ||
+    recipe.crop.flipH ||
+    recipe.crop.flipV ||
+    recipe.crop.w < 0.999 ||
+    recipe.crop.h < 0.999 ||
+    recipe.crop.x > 0.001 ||
+    recipe.crop.y > 0.001;
+
+  const horizonPreviewDeg = horizonLine
+    ? (() => {
+        let d = (Math.atan2(horizonLine.y1 - horizonLine.y0, horizonLine.x1 - horizonLine.x0) * 180) / Math.PI;
+        if (d > 90) d -= 180;
+        if (d < -90) d += 180;
+        if (Math.abs(d) > 45) d = d > 0 ? d - 90 : d + 90;
+        return -d;
+      })()
+    : 0;
+
+  const canvasScaleStyle: React.CSSProperties =
+    zoom === 0 || activeTool === 'crop'
+      ? {
+          maxWidth: '94%',
+          maxHeight: '94%',
+          width: 'auto',
+          height: 'auto',
+          objectFit: 'contain',
+          boxShadow: '0 12px 48px rgba(0,0,0,0.65)',
+        }
+      : {
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          maxWidth: '94%',
+          maxHeight: '94%',
+          boxShadow: '0 12px 48px rgba(0,0,0,0.65)',
+        };
+
+  return (
+    <section className="develop-center">
+      {/* Top Develop Toolbar */}
+      <div className="develop-toolbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          <button
+            className={`btn btn-icon ${activeTool === 'hand' ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => setActiveTool('hand')}
+            title="View / Pan Tool"
+          >
+            <Hand size={14} />
+          </button>
+          <button
+            className={`btn btn-icon ${activeTool === 'crop' ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => {
+              if (activeTool !== 'crop') {
+                setZoom(0);
+                setPan({ x: 0, y: 0 });
+              }
+              setActiveTool(activeTool === 'crop' ? 'hand' : 'crop');
+            }}
+            title="Interactive Crop Tool (R)"
+          >
+            <Crop size={14} />
+          </button>
+          <button
+            className={`btn btn-icon ${activeTool === 'horizon' ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => setActiveTool(activeTool === 'horizon' ? 'hand' : 'horizon')}
+            title="Draw Horizon Level Line"
+          >
+            <Compass size={14} />
+          </button>
+
+          <div style={{ width: 1, height: 18, background: 'var(--border)', margin: '0 3px' }} />
+
+          <button
+            className={`btn ${beforeAfterMode === 'toggle' ? 'btn-active' : ''}`}
+            onClick={() => setBeforeAfterMode(beforeAfterMode === 'toggle' ? 'off' : 'toggle')}
+            title="Before / After Toggle (\)"
+          >
+            <Columns2 size={13} />
+            Before
+          </button>
+          <button
+            className={`btn ${beforeAfterMode === 'split' ? 'btn-active' : ''}`}
+            onClick={() => setBeforeAfterMode(beforeAfterMode === 'split' ? 'off' : 'split')}
+            title="Split-Screen Curtain Compare"
+          >
+            <SplitSquareHorizontal size={13} />
+            Split
+          </button>
+          <button
+            className={`btn ${showMaskOverlay ? 'btn-active' : ''}`}
+            onClick={() => setShowMaskOverlay(!showMaskOverlay)}
+            title="Toggle Ruby Mask Overlay (O)"
+          >
+            <Eye size={13} />
+            Mask Overlay
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button className="btn btn-icon btn-ghost" onClick={() => stepPhoto(-1)} title="Previous Photo (Left Arrow)">
+            <ChevronLeft size={14} />
+          </button>
+          <button className="btn btn-icon btn-ghost" onClick={() => stepPhoto(1)} title="Next Photo (Right Arrow)">
+            <ChevronRight size={14} />
+          </button>
+
+          <div style={{ width: 1, height: 18, background: 'var(--border)', margin: '0 2px' }} />
+
+          <button
+            className={`btn ${zoom === 0 ? 'btn-active' : ''}`}
+            onClick={() => {
+              setZoom(0);
+              setPan({ x: 0, y: 0 });
+            }}
+          >
+            <Maximize2 size={12} /> Fit
+          </button>
+          <button className={`btn ${zoom === 1.5 ? 'btn-active' : ''}`} onClick={() => setZoom(1.5)}>
+            <ZoomIn size={12} /> 150%
+          </button>
+          <button className={`btn ${zoom === 2.5 ? 'btn-active' : ''}`} onClick={() => setZoom(2.5)}>
+            250%
+          </button>
+        </div>
+      </div>
+
+      {/* Main WebGL2 Viewport Stage */}
+      <div
+        ref={stageRef}
+        className="viewport-stage"
+        style={{
+          cursor:
+            activeTool === 'mask_brush' || activeTool === 'mask_erase'
+              ? 'none'
+              : activeTool === 'mask_sam' || activeTool === 'horizon'
+                ? 'crosshair'
+                : zoom > 0 && activeTool !== 'crop'
+                  ? 'grab'
+                  : 'default',
+        }}
+        onContextMenu={(e) => {
+          if (activeTool === 'mask_sam') e.preventDefault();
+        }}
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onPointerUp={handleStagePointerUp}
+        onPointerLeave={() => setCursorPos(null)}
+        onWheel={(e) => {
+          if (activeTool === 'crop') return;
+          if (e.ctrlKey || zoom > 0) {
+            e.preventDefault();
+            const next = e.deltaY < 0 ? (zoom === 0 ? 1.5 : Math.min(4, zoom + 0.35)) : Math.max(0, zoom - 0.35);
+            setZoom(next < 1.05 ? 0 : next);
+            if (next < 1.05) setPan({ x: 0, y: 0 });
+          }
+        }}
+      >
+        <canvas ref={canvasRef} style={canvasScaleStyle} />
+
+        {loadingImg && (
+          <div
+            style={{
+              position: 'absolute',
+              padding: '6px 14px',
+              borderRadius: 6,
+              background: 'rgba(18,18,18,0.86)',
+              border: '1px solid var(--border)',
+              color: 'var(--accent)',
+              fontSize: 12,
+            }}
+          >
+            Developing RAW / Preview…
+          </div>
+        )}
+
+        {/* Live Alignment Grid while dragging Horizon Slider */}
+        {aligningHorizon && canvasBox.width > 0 && (
+          <div
+            style={{
+              position: 'absolute',
+              left: canvasBox.left,
+              top: canvasBox.top,
+              width: canvasBox.width,
+              height: canvasBox.height,
+              pointerEvents: 'none',
+              border: '1px solid rgba(229,169,60,0.45)',
+            }}
+          >
+            {[0.2, 0.333, 0.5, 0.666, 0.8].map((p) => (
+              <React.Fragment key={p}>
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    top: `${p * 100}%`,
+                    height: 1,
+                    background: p === 0.5 ? 'rgba(229,169,60,0.75)' : 'rgba(255,255,255,0.28)',
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    left: `${p * 100}%`,
+                    width: 1,
+                    background: p === 0.5 ? 'rgba(229,169,60,0.55)' : 'rgba(255,255,255,0.22)',
+                  }}
+                />
+              </React.Fragment>
+            ))}
+          </div>
+        )}
+
+        {/* Interactive On-Canvas Crop Box Overlay */}
+        {activeTool === 'crop' && canvasBox.width > 0 && (
+          <div
+            style={{
+              position: 'absolute',
+              left: canvasBox.left,
+              top: canvasBox.top,
+              width: canvasBox.width,
+              height: canvasBox.height,
+              pointerEvents: 'none',
+            }}
+          >
+            {/* Active Crop Rectangle */}
+            <div
+              onPointerDown={(e) => startCropDrag('move', e)}
+              onPointerMove={updateCropDrag}
+              onPointerUp={() => {
+                cropDragRef.current = null;
+              }}
+              style={{
+                position: 'absolute',
+                left: `${recipe.crop.x * 100}%`,
+                top: `${recipe.crop.y * 100}%`,
+                width: `${recipe.crop.w * 100}%`,
+                height: `${recipe.crop.h * 100}%`,
+                border: '1.5px solid #ffffff',
+                boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.58)',
+                cursor: 'move',
+                pointerEvents: 'auto',
+              }}
+            >
+              {/* Rule of Thirds lines */}
+              <div style={{ position: 'absolute', left: '33.33%', top: 0, bottom: 0, width: 1, background: 'rgba(255,255,255,0.35)', pointerEvents: 'none' }} />
+              <div style={{ position: 'absolute', left: '66.66%', top: 0, bottom: 0, width: 1, background: 'rgba(255,255,255,0.35)', pointerEvents: 'none' }} />
+              <div style={{ position: 'absolute', top: '33.33%', left: 0, right: 0, height: 1, background: 'rgba(255,255,255,0.35)', pointerEvents: 'none' }} />
+              <div style={{ position: 'absolute', top: '66.66%', left: 0, right: 0, height: 1, background: 'rgba(255,255,255,0.35)', pointerEvents: 'none' }} />
+
+              {/* 4 Corner Drag Handles */}
+              <div className="crop-handle" style={{ left: '0%', top: '0%', cursor: 'nwse-resize' }} onPointerDown={(e) => startCropDrag('nw', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
+              <div className="crop-handle" style={{ left: '100%', top: '0%', cursor: 'nesw-resize' }} onPointerDown={(e) => startCropDrag('ne', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
+              <div className="crop-handle" style={{ left: '0%', top: '100%', cursor: 'nesw-resize' }} onPointerDown={(e) => startCropDrag('sw', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
+              <div className="crop-handle" style={{ left: '100%', top: '100%', cursor: 'nwse-resize' }} onPointerDown={(e) => startCropDrag('se', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
+            </div>
+          </div>
+        )}
+
+        {/* Interactive Horizon Leveling Line SVG */}
+        {horizonLine && (
+          <svg
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              pointerEvents: 'none',
+              zIndex: 15,
+            }}
+          >
+            <line
+              x1={horizonLine.x0}
+              y1={horizonLine.y0}
+              x2={horizonLine.x1}
+              y2={horizonLine.y1}
+              stroke="#e5a93c"
+              strokeWidth={2}
+              strokeDasharray="6 3"
+            />
+            <circle cx={horizonLine.x0} cy={horizonLine.y0} r={4} fill="#e5a93c" />
+            <circle cx={horizonLine.x1} cy={horizonLine.y1} r={4} fill="#e5a93c" />
+            <text
+              x={(horizonLine.x0 + horizonLine.x1) / 2 + 8}
+              y={(horizonLine.y0 + horizonLine.y1) / 2 - 8}
+              fill="#ffd27d"
+              fontSize={12}
+              fontWeight={700}
+              style={{ textShadow: '0 1px 3px #000' }}
+            >
+              {horizonPreviewDeg >= 0 ? '+' : ''}
+              {horizonPreviewDeg.toFixed(1)}°
+            </text>
+          </svg>
+        )}
+
+        {/* Active Tool Banner */}
+        {activeTool !== 'hand' && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 10,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: 'rgba(20,20,20,0.9)',
+              border: '1px solid var(--accent)',
+              borderRadius: 5,
+              padding: '4px 12px',
+              fontSize: 11,
+              color: 'var(--accent)',
+              pointerEvents: 'none',
+              zIndex: 20,
+            }}
+          >
+            {activeTool === 'mask_brush' && 'Mask Brush Active — Drag on photo to paint mask'}
+            {activeTool === 'mask_erase' && 'Mask Eraser Active — Drag to erase mask'}
+            {activeTool === 'mask_linear' && 'Linear Gradient — Click & drag across photo'}
+            {activeTool === 'mask_radial' && 'Radial Gradient — Click center & drag outward'}
+            {activeTool === 'mask_sam' && 'Super Select AI — Left-click object (+), Right-click exclude (-)'}
+            {activeTool === 'crop' && 'Crop Active — Drag corners or box, then click Done (or press R / Esc)'}
+            {activeTool === 'horizon' && 'Horizon Level — Click & drag a line along a tilted horizon or vertical edge'}
+          </div>
+        )}
+
+        {/* Split-Screen Draggable Divider */}
+        {beforeAfterMode === 'split' && (
+          <div
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setDraggingSplit(true);
+              (e.currentTarget as Element).setPointerCapture(e.pointerId);
+            }}
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: `${splitPos * 100}%`,
+              width: 3,
+              background: 'var(--accent)',
+              cursor: 'ew-resize',
+              zIndex: 10,
+              boxShadow: '0 0 8px rgba(0,0,0,0.9)',
+            }}
+          >
+            <div
+              style={{
+                position: 'absolute',
+                top: 12,
+                right: 8,
+                background: 'rgba(0,0,0,0.75)',
+                padding: '2px 6px',
+                borderRadius: 3,
+                fontSize: 10,
+                fontWeight: 700,
+              }}
+            >
+              BEFORE
+            </div>
+            <div
+              style={{
+                position: 'absolute',
+                top: 12,
+                left: 8,
+                background: 'rgba(0,0,0,0.75)',
+                padding: '2px 6px',
+                borderRadius: 3,
+                fontSize: 10,
+                fontWeight: 700,
+                color: 'var(--accent)',
+              }}
+            >
+              AFTER
+            </div>
+          </div>
+        )}
+
+        {/* Custom Brush Cursor Circle */}
+        {(activeTool === 'mask_brush' || activeTool === 'mask_erase') && cursorPos && canvasRef.current && (
+          <div
+            style={{
+              position: 'absolute',
+              left: cursorPos.x,
+              top: cursorPos.y,
+              width: brushRadius * Math.min(canvasRef.current.clientWidth, canvasRef.current.clientHeight) * 2,
+              height: brushRadius * Math.min(canvasRef.current.clientWidth, canvasRef.current.clientHeight) * 2,
+              borderRadius: '50%',
+              border: `1.5px solid ${activeTool === 'mask_erase' ? '#60a5fa' : '#f87171'}`,
+              boxShadow: '0 0 0 1px rgba(0,0,0,0.75)',
+              transform: 'translate(-50%, -50%)',
+              pointerEvents: 'none',
+            }}
+          />
+        )}
+      </div>
+
+      {/* UNDER-IMAGE QUICK CROP & HORIZON SHORTCUT BAR */}
+      <div className="under-image-bar">
+        {/* Crop Controls */}
+        <div className="under-bar-group">
+          <button
+            className={`btn ${activeTool === 'crop' ? 'btn-primary' : ''}`}
+            style={{ padding: '3px 9px' }}
+            onClick={() => {
+              if (activeTool !== 'crop') {
+                setZoom(0);
+                setPan({ x: 0, y: 0 });
+                setActiveTool('crop');
+              } else {
+                setActiveTool('hand');
+              }
+            }}
+            title="Toggle Interactive Crop Box (R)"
+          >
+            {activeTool === 'crop' ? <Check size={12} /> : <Crop size={12} />}
+            {activeTool === 'crop' ? 'Done Crop' : 'Crop (R)'}
+          </button>
+
+          <div style={{ display: 'flex', gap: 3 }}>
+            {ASPECT_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                className={`aspect-chip ${aspectPreset === p.id && activeTool === 'crop' ? 'active' : ''}`}
+                onClick={() => applyAspectPreset(p.id)}
+                title={`Crop Aspect ${p.label}`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="under-bar-divider" />
+
+        {/* Horizon Straighten & Leveling Ruler */}
+        <div className="under-bar-group">
+          <button
+            className={`btn ${activeTool === 'horizon' ? 'btn-primary' : ''}`}
+            style={{ padding: '3px 8px' }}
+            onClick={() => setActiveTool(activeTool === 'horizon' ? 'hand' : 'horizon')}
+            title="Draw a line on the photo to auto-level the horizon"
+          >
+            <Compass size={12} />
+            Level Line
+          </button>
+
+          <span
+            style={{ fontSize: 10.5, color: 'var(--text-2)', cursor: 'pointer', marginLeft: 2 }}
+            title="Double-click to reset Horizon to 0°"
+            onDoubleClick={() => {
+              snapshot();
+              patchRecipe({ crop: { ...recipe.crop, straighten: 0 } });
+            }}
+          >
+            Horizon
+          </span>
+          <input
+            type="range"
+            className="lr-slider"
+            style={{ width: 118 }}
+            min={-45}
+            max={45}
+            step={0.1}
+            value={recipe.crop.straighten}
+            onPointerDown={() => {
+              snapshot();
+              setAligningHorizon(true);
+            }}
+            onPointerUp={() => setAligningHorizon(false)}
+            onDoubleClick={() => {
+              snapshot();
+              patchRecipe({ crop: { ...recipe.crop, straighten: 0 } });
+            }}
+            onChange={(e) =>
+              patchRecipe({ crop: { ...recipe.crop, straighten: parseFloat(e.target.value) } })
+            }
+          />
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: 10.5,
+              color: recipe.crop.straighten !== 0 ? 'var(--accent)' : 'var(--text-2)',
+              minWidth: 42,
+              textAlign: 'right',
+              cursor: 'pointer',
+            }}
+            title="Double-click to reset Horizon"
+            onDoubleClick={() => {
+              snapshot();
+              patchRecipe({ crop: { ...recipe.crop, straighten: 0 } });
+            }}
+          >
+            {recipe.crop.straighten > 0 ? '+' : ''}
+            {recipe.crop.straighten.toFixed(1)}°
+          </span>
+        </div>
+
+        <div className="under-bar-divider" />
+
+        {/* Quick Rotate / Flip / Reset */}
+        <div className="under-bar-group">
+          <button
+            className="btn btn-icon btn-ghost"
+            style={{ width: 24, height: 24 }}
+            title="Rotate 90° Counter-Clockwise"
+            onClick={() => {
+              snapshot();
+              patchRecipe({
+                crop: { ...recipe.crop, rotate90: (recipe.crop.rotate90 + 270) % 360 },
+              });
+            }}
+          >
+            <RotateCcw size={12} />
+          </button>
+          <button
+            className="btn btn-icon btn-ghost"
+            style={{ width: 24, height: 24 }}
+            title="Rotate 90° Clockwise"
+            onClick={() => {
+              snapshot();
+              patchRecipe({
+                crop: { ...recipe.crop, rotate90: (recipe.crop.rotate90 + 90) % 360 },
+              });
+            }}
+          >
+            <RotateCw size={12} />
+          </button>
+          <button
+            className={`btn btn-icon ${recipe.crop.flipH ? 'btn-active' : 'btn-ghost'}`}
+            style={{ width: 24, height: 24 }}
+            title="Flip Horizontal"
+            onClick={() => {
+              snapshot();
+              patchRecipe({ crop: { ...recipe.crop, flipH: !recipe.crop.flipH } });
+            }}
+          >
+            <FlipHorizontal size={12} />
+          </button>
+          <button
+            className={`btn btn-icon ${recipe.crop.flipV ? 'btn-active' : 'btn-ghost'}`}
+            style={{ width: 24, height: 24 }}
+            title="Flip Vertical"
+            onClick={() => {
+              snapshot();
+              patchRecipe({ crop: { ...recipe.crop, flipV: !recipe.crop.flipV } });
+            }}
+          >
+            <FlipVertical size={12} />
+          </button>
+          {cropModified && (
+            <button
+              className="btn btn-ghost"
+              style={{ padding: '2px 6px', fontSize: 10.5, color: 'var(--accent)' }}
+              onClick={() => {
+                snapshot();
+                patchRecipe({ crop: createDefaultRecipe().crop });
+                setAspectPreset('free');
+              }}
+              title="Reset Crop, Horizon & Rotation"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Filmstrip */}
+      <div className="filmstrip">
+        {mediaItems.map((m) => {
+          const isAct = m.path === activePath;
+          return (
+            <div
+              key={m.path}
+              className={`film-item ${isAct ? 'active' : ''}`}
+              onClick={() => selectPhoto(m.path)}
+              title={m.name}
+            >
+              <img
+                src={buildMediaUrl('thumb', { path: m.path, size: 420 })}
+                alt={m.name}
+                loading="lazy"
+                decoding="async"
+              />
+              {m.hasSidecar && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    bottom: 3,
+                    right: 3,
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: '#74d9a8',
+                  }}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+};

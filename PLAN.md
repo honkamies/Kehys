@@ -1,0 +1,129 @@
+# Kehys RAW — Catalog-Free Photo Browser, Editor & Exporter
+
+> **Mission:** Build a fast, native, catalog-free Lightroom & ON1 Photo RAW replacement (**Kehys** — Finnish for *Frame*) focused on **Browse, Edit (Develop + Effects + Masking + AI Denoise), and Export**, reading photos directly from the OS folder tree with non-destructive `.kehys.json` sidecar edits.
+
+---
+
+## Current Status & Handoff
+
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (Core Phases 0–5 + Browse 32-Core Performance Overhaul COMPLETE!)
+- **Last Updated:** 2026-12-19
+- **Build Status:** **GREEN**
+  - Frontend: `tsc --noEmit` (0 errors) + `vite build` (`dist/` built in 1.46s)
+  - Rust Backend: `cargo test --locked` + `cargo build --locked` (native `.exe` built)
+- **Completed Since Initial Test Run (Browse Performance & Folder UX):**
+  - Replaced synchronous protocol & 6-connection WebView bottleneck with **asynchronous `luminary://` protocol** + **all-CPU-core batched `rayon` thumbnail worker** (`src-tauri/src/thumb_worker.rs`) that processes ONLY the active folder in batches (`clamp(num_threads, 12..32)`) and cancels immediately on folder switch.
+  - Added **Tier-1 Fast RAW Header JPEG Extractor** (`extract_fast_raw_header_preview` in `media.rs`) reading only the first 3.5 MB (never reading full 50 MB RAWs or demosaicing for Browse thumbnails) + extracting EXIF from the same buffer.
+  - Eliminated subfolder diving in `list_subfolders` & `scan_folder_media` (strictly current folder only, lazy chevrons).
+  - Added **Folder Favorites** (pin/unpin star, persisted in `localStorage`) + **non-recursive per-folder item count badges**.
+  - Added **animated shimmer skeleton cards** + **live batched progress bar** (`completed / total • N threads`) in Browse grid.
+  - Enabled `[profile.dev.package."*"] opt-level = 3` in `src-tauri/Cargo.toml` so `image`, `zune-jpeg`, `rawler`, and `rayon` run at full native `-O3` speed even in `.\run-dev.ps1`.
+  - Fixed thumbnail batch `jobId` race condition (synchronous client `jobId` passed to `cmd_start_folder_thumbs`) and CSS `.photo-thumb-box` flex collapse (`grid-auto-rows: max-content`, `min-height: 110px`, `flex-shrink: 0`) so thumbnails render reliably at full 4:3 aspect ratio.
+  - Added **Per-Slider Develop ★ Favorites** accordion at top of Develop (`DevelopRightPanel.tsx` + `SliderRow.tsx`): pin/unpin ANY individual control (e.g. Exposure, Contrast, Clarity, Vignette, AI Denoise, Sharpening, B&W, Straighten) and reorder ↑↓, persisted in `localStorage`.
+- **Important Windows Build Note:** Windows Defender Controlled Folder Access (`CFA: 1`) protects `C:\Users\Murder\Documents\`. To keep Cargo builds completely smooth, `src-tauri/.cargo/config.toml` directs Cargo build artifacts to `C:\Users\Murder\AppData\Local\LuminaryBuild\target`, and `src-tauri/gen` is a junction to `C:\Users\Murder\AppData\Local\LuminaryBuild\gen`.
+- **How to Launch Right Now:** Run `.\run-dev.ps1` from the workspace root (or run the compiled binary directly after `vite build`).
+- **How to Resume in a Future Session:**
+  1. Read this `PLAN.md` and check Phase 6 unchecked `[ ]` items below.
+  2. Verify baseline: `node .\node_modules\vite\bin\vite.js build` and `cd src-tauri; cargo test --locked`.
+  3. Continue with interactive crop-box handles on canvas, spot healing / clone stamp brush, AI model live testing with real RAW photos, and release packaging (`npm run tauri build`).
+
+---
+
+## Architecture & Language Decision
+
+**Chosen Stack: Multi-Language Native Desktop — Rust + Tauri v2 + TypeScript/React + WebGL2 + ONNX Runtime**
+
+Why this beats plain Python (and pure-Rust UI):
+1. **Rust Core (`src-tauri/`)**:
+   - **Zero-catalog filesystem engine**: Native OS folder traversal (`fs_browser.rs`), parallel RAW embedded-JPEG thumbnail extraction (`rawler 0.8` + `kamadak-exif` + `rayon`), instant disk LRU cache (`%LOCALAPPDATA%/LuminaryRAW`), disposable at any time.
+   - **32-bit float non-destructive imaging pipeline (`pipeline.rs`)**: Full RAW demosaicing (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF) + JPEG/PNG/TIFF/WebP decode, exact float32 edit pipeline mirroring the GPU shader for full-resolution batch export (`export.rs`: JPEG, PNG, 8/16-bit TIFF, WebP).
+   - **Native Local AI (`ort 2.0` ONNX Runtime with DirectML GPU / CPU fallback)**:
+     - **AI Denoise (`denoise.rs`)**: `SCUNet` blind real-world photo denoising (`scunet_color_real_psnr.onnx` & `scunet_color_real_gan.onnx`) with 512×512 raised-cosine overlap-tile blending + instant offline edge-aware YCbCr bilateral denoise.
+     - **AI Masking (`ai_mask.rs`)**: `BiRefNet_lite` (AI Subject/Background), `SegFormer-B2 ADE20K` (AI Sky/Water/Foliage/Architecture/Person), `MobileSAM` (AI Super Select click-to-mask with `+`/`-` points), plus morphological expand/contract & feather refinement.
+   - **Non-destructive Sidecars (`sidecar.rs`)**: Edits, ratings, flags, color labels, and mask layers saved as `<filename>.luminary.json` next to each photo (AI mask PNGs stored in sibling `.luminary-masks/`). Move/rename folders freely in Windows Explorer!
+2. **TypeScript + React + WebGL2 Frontend (`src/`)**:
+   - Hosted inside **Tauri v2** (native Windows Edge WebView2 — tiny footprint).
+   - **WebGL2 3-Pass Ping-Pong Shader Engine (`src/gl/DevelopEngine.ts`)**: 60fps real-time Develop sliders, Tone Curve 1D LUT texture, 8-band HSL, 3-way Color Grading, unlimited Local Mask Layers (Linear, Radial, Brush/Eraser, Luminosity Range, Color Range, AI PNG masks), Clarity/Dynamic Contrast/Orton Glow, Vignette, Film Grain, Edge-Masked Sharpening, Clipping Warnings (`J`), Ruby Mask Overlay (`O`), Before/After Toggle (`\`) & Split-Screen Curtain, plus live RGB/Luminance Histogram.
+
+---
+
+## Master Feature Plan & Progress Checklist
+
+### Phase 0: Environment & Scaffolding
+- [x] Inspect host environment (Windows, MSVC 2022 BuildTools, Windows SDK, WebView2 verified)
+- [x] Finalize architecture and create `PLAN.md` progress tracker
+- [x] Install Rust toolchain (`rustc 1.100.1`, `cargo 1.100.1`) and portable Node.js LTS (`v22.14.0`)
+- [x] Initialize Tauri v2 + Vite + React + TypeScript project structure + icons + CFA-safe build config
+- [x] Verify clean `cargo check --locked`, `tsc --noEmit`, and `vite build`
+
+### Phase 1: Catalog-Free Browse Module (Direct Filesystem)
+- [x] **Rust FS Engine (`fs_browser.rs`)**: Drives & Quick Access (`Pictures`, `Desktop`, `Documents`, `Downloads`), lazy OS folder tree, refresh & native folder picker
+- [x] **Fast Media Scanner**: Parallel (`rayon`) scan of RAW (`.cr2`, `.cr3`, `.nef`, `.arw`, `.dng`, `.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, etc.) & standard formats (`.jpg`, `.png`, `.tif`, `.webp`, `.bmp`)
+- [x] **Thumbnail & Preview Service (`media.rs`)**:
+  - [x] Fast embedded-JPEG extraction from RAW files via `rawler::rawsource::RawSource` with fallback to `RawDevelop` demosaic
+  - [x] Disk-cached thumbnails & high-res 2048px Develop previews (`%LOCALAPPDATA%/LuminaryRAW`) with LRU memory cache
+  - [x] Custom `luminary://` (`http://luminary.localhost/...`) protocol streaming binary JPEG/PNG directly to UI
+- [x] **EXIF & Metadata Reader**: Camera model, lens, focal length, aperture, shutter speed, ISO, capture date, orientation, dimensions
+- [x] **Sidecar Persistence (`sidecar.rs`)**: Atomic `.luminary.json` auto-save/load for edits, ratings (0–5), pick/reject flags, color labels, and mask layers
+- [x] **Browse UI (`FolderTree.tsx`, `PhotoGrid.tsx`, `BrowseInspector.tsx`)**:
+  - [x] Folder tree + Quick Access + Filter bar (Search, Min Stars, Flag, Color Label, RAW Only, Sort, Thumbnail Size)
+  - [x] Multi-select (`Ctrl`/`Shift`), Copy/Paste Develop settings (`Ctrl+Shift+C`/`V`), keyboard culling (`1-5`, `6-9`, `P`/`X`/`U`, `G`/`D`)
+
+### Phase 2: Develop Engine (60fps WebGL2 + Exact Rust Parity)
+- [x] **Shared EditRecipe Schema** (`src/types/edit.ts` + `src-tauri/src/recipe.rs`) + Undo/Redo history stack (`Ctrl+Z`/`Ctrl+Y`)
+- [x] **WebGL2 Real-Time Develop Pipeline (`src/gl/DevelopEngine.ts`)**:
+  - [x] Basic Tone & Color: Temperature, Tint, Exposure (`±5 EV`), Contrast, Highlights, Shadows, Whites, Blacks, **Brilliance AI**
+  - [x] Presence: Texture, Clarity, Dehaze, Vibrance, Saturation
+  - [x] Interactive Tone Curve (`ToneCurveEditor.tsx` + monotone Fritsch-Carlson spline LUT `curveLut.ts`) for RGB/R/G/B
+  - [x] 8-band HSL Selective Color Mixer
+  - [x] 3-Way Color Grading Wheels (`ColorWheelControl.tsx`: Shadows / Midtones / Highlights + Luminance + Balance)
+  - [x] Effects Stack: B&W Conversion, Dynamic Contrast, Orton Glow, Vignette, Film Grain
+  - [x] Detail: Classical GPU/CPU Luminance & Color Denoise, Edge-Masked Unsharp Mask Sharpening
+  - [x] Crop & Transform: Rotate 90°, Flip H/V, Straighten (`±45°`), Crop Zoom, Horizontal & Vertical Perspective Keystone
+- [x] **Develop UI (`DevelopViewport.tsx`, `HistogramPanel.tsx`, `DevelopRightPanel.tsx`)**:
+  - [x] Live RGB + Luminance Histogram with Shadow/Highlight Clipping warning toggles (`J`)
+  - [x] Zoom (`Fit` / `150%` / `250%` / scroll wheel) & Pan
+  - [x] Before/After Toggle (`\`) & draggable Split-Screen Curtain
+  - [x] 11 Built-in Pro Presets + Save Custom Presets + Bottom Filmstrip
+
+### Phase 3: Non-Destructive Local Adjustments & Masking
+- [x] **Unlimited Mask Layer Stack**: Independent per-layer Tone/Color/Clarity/Dehaze/Sharpness sliders, Opacity, Invert, Enable/Disable toggle
+- [x] **Geometric & Manual Masks (`maskRasterizer.ts` + `DevelopViewport.tsx`)**:
+  - [x] Linear Gradient (click & drag on canvas)
+  - [x] Radial Gradient (click center & drag ellipse)
+  - [x] Adjustment Brush & Eraser (live circular brush cursor, Size/Feather/Flow controls, stored as vector strokes in sidecar)
+- [x] **Parametric Masks (Full-Res GPU Shader)**:
+  - [x] Luminosity Range Mask (Min / Max / Feather)
+  - [x] Color Range Mask (Target Hue / Hue Range / Saturation Min / Feather)
+- [x] **Ruby Mask Overlay (`O`)**
+
+### Phase 4: Free Local AI Models (AI Denoise & AI Masking via ONNX Runtime)
+- [x] **Model Manager UI & Streaming Downloader (`models.rs`, `AiModelsModal.tsx`)**:
+  - [x] Local registry in `%LOCALAPPDATA%/LuminaryRAW/models` with Hugging Face streaming download + live progress bar + Delete
+  - [x] DirectML (DX12 GPU) + CPU fallback configured via `ort = 2.0.0-rc.10`
+- [x] **AI Noise Reduction (`denoise.rs`)**:
+  - [x] `SCUNet` PSNR & GAN (`Heliosoph/scunet-onnx`) with 512×512 raised-cosine overlap-tile blending + live strength slider + offline edge-aware YCbCr fallback
+- [x] **AI Masking (`ai_mask.rs`)**:
+  - [x] One-click **AI Subject / Background** (`onnx-community/BiRefNet_lite-ONNX`)
+  - [x] One-click **AI Sky / Water / Foliage / Architecture / Person** (`Xenova/segformer-b2-finetuned-ade-512-512`)
+  - [x] Interactive **AI Super Select** click-to-mask (`Acly/MobileSAM`, left-click `+`, right-click `-`)
+  - [x] Offline fast heuristic fallback when models aren't downloaded yet
+
+### Phase 5: Full-Resolution Export Engine & Batch Queue
+- [x] **Exact Rust Float32 Parallel Pipeline (`pipeline.rs`)**: Full-resolution sensor render matching WebGL2 math across RAW/AI Denoise/Geometry/Tone/Curves/HSL/Grading/Masks/Effects/Sharpen
+- [x] **Batch Export Engine & Modal (`export.rs`, `ExportModal.tsx`)**:
+  - [x] Formats: JPEG (quality 50–100), PNG (lossless), TIFF 8-bit, TIFF 16-bit archival, WebP
+  - [x] Lanczos3 resizing (`original`, `long_edge`, `width`, `height`, `percent`) + Output Sharpening (Screen / Print)
+  - [x] Custom naming tokens (`{orig}`, `{date}`, `{seq}`, `{camera}`), Subfolder, Conflict handling (`rename`/`overwrite`/`skip`)
+  - [x] Built-in anti-aliased bitmap Text Watermark (position, opacity, size)
+  - [x] Live progress bar & cancellation token (`cmd_cancel_export`)
+- [x] **Unit Tests (`pipeline::tests`)**: Verified curve LUT monotonicity, sidecar roundtrip, full pipeline + mask render, and multi-format export (JPEG/PNG/16-bit TIFF/WebP)
+
+### Phase 6: Next Session Polish, Visual QA & Packaging
+- [x] Interactive visual on-canvas **Crop Box** drag handles (with aspect ratio locks: Free, Orig, 3:2, 4:5, 16:9, 1:1) & **Under-Image Crop + Horizon Leveling Shortcut Bar** (interactive draw-horizon-line ruler, live straighten slider with alignment grid, 90° rotate, flip, reset)
+- [ ] Draggable on-canvas Linear/Radial gradient pins
+- [ ] **Healing / Spot Removal Brush** (non-destructive circular patch cloning for dust spots & blemishes)
+- [ ] **Auto-Tone & Eyedropper White Balance** (click neutral gray point on canvas to compute exact Temp/Tint)
+- [ ] **Live UI & AI End-to-End QA**: Test with real camera RAW files (CR2/CR3/NEF/ARW/DNG), download SCUNet/BiRefNet/SegFormer/MobileSAM via Model Manager, verify DirectML GPU speed & visual parity between WebGL2 preview and Rust full-res export
+- [ ] **Export Presets Save/Load**
+- [ ] **Windows Installer Packaging**: Run `npm run tauri build` (NSIS / MSI installer) + Windows Defender CFA note for writing sidecars into protected `Pictures`/`Documents` folders

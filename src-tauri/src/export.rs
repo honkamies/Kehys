@@ -1,0 +1,435 @@
+use crate::media::{read_exif_summary, rgb_f32_to_rgb16, rgb_f32_to_rgb8};
+use crate::pipeline::render_full_pipeline;
+use crate::sidecar::load_recipe;
+use image::imageops::FilterType;
+use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use once_cell::sync::Lazy;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter};
+
+static EXPORT_CANCEL: Lazy<Arc<AtomicBool>> = Lazy::new(|| Arc::new(AtomicBool::new(false)));
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportConfig {
+    pub output_dir: String,
+    pub subfolder: String,
+    pub naming_template: String,
+    pub conflict_mode: String, // "rename" | "overwrite" | "skip"
+    pub format: String,        // "jpeg" | "png" | "tiff8" | "tiff16" | "webp"
+    pub quality: u8,
+    pub resize_mode: String, // "original" | "long_edge" | "width" | "height" | "percent"
+    pub resize_value: u32,
+    pub output_sharpen: String, // "none" | "screen" | "print_low" | "print_high"
+    pub color_space: String,
+    pub keep_metadata: bool,
+    pub watermark_text: String,
+    pub watermark_position: String,
+    pub watermark_opacity: f32,
+    pub watermark_size: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportProgressEvent {
+    pub job_id: String,
+    pub current: usize,
+    pub total: usize,
+    pub current_file: String,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+pub fn cancel_export() {
+    EXPORT_CANCEL.store(true, Ordering::SeqCst);
+}
+
+fn format_extension(fmt: &str) -> &'static str {
+    match fmt {
+        "png" => "png",
+        "tiff8" | "tiff16" => "tif",
+        "webp" => "webp",
+        _ => "jpg",
+    }
+}
+
+fn resolve_output_path(
+    src_path: &Path,
+    cfg: &ExportConfig,
+    seq: usize,
+    camera: &str,
+) -> Result<Option<PathBuf>, String> {
+    let base_dir = if cfg.output_dir.trim().is_empty() {
+        src_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
+    } else {
+        PathBuf::from(&cfg.output_dir)
+    };
+    let target_dir = if cfg.subfolder.trim().is_empty() {
+        base_dir
+    } else {
+        base_dir.join(cfg.subfolder.trim())
+    };
+    fs::create_dir_all(&target_dir).map_err(|e| format!("Cannot create export dir: {}", e))?;
+
+    let orig = src_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("photo");
+    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let cam_clean: String = camera
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+
+    let template = if cfg.naming_template.trim().is_empty() {
+        "{orig}_edited"
+    } else {
+        cfg.naming_template.trim()
+    };
+
+    let stem = template
+        .replace("{orig}", orig)
+        .replace("{date}", &date)
+        .replace("{seq}", &format!("{:04}", seq))
+        .replace("{camera}", if cam_clean.is_empty() { "camera" } else { &cam_clean });
+
+    let ext = format_extension(&cfg.format);
+    let mut candidate = target_dir.join(format!("{}.{}", stem, ext));
+
+    if candidate.exists() {
+        match cfg.conflict_mode.as_str() {
+            "skip" => return Ok(None),
+            "overwrite" => {}
+            _ => {
+                let mut n = 2usize;
+                while candidate.exists() {
+                    candidate = target_dir.join(format!("{}_{}.{}", stem, n, ext));
+                    n += 1;
+                }
+            }
+        }
+    }
+    Ok(Some(candidate))
+}
+
+fn compute_target_size(w: u32, h: u32, mode: &str, val: u32) -> (u32, u32) {
+    if val == 0 {
+        return (w, h);
+    }
+    match mode {
+        "long_edge" => {
+            let long = w.max(h);
+            if long <= val {
+                return (w, h);
+            }
+            let scale = val as f32 / long as f32;
+            (
+                ((w as f32 * scale).round() as u32).max(1),
+                ((h as f32 * scale).round() as u32).max(1),
+            )
+        }
+        "width" => {
+            if w <= val {
+                return (w, h);
+            }
+            let scale = val as f32 / w as f32;
+            (val, ((h as f32 * scale).round() as u32).max(1))
+        }
+        "height" => {
+            if h <= val {
+                return (w, h);
+            }
+            let scale = val as f32 / h as f32;
+            (((w as f32 * scale).round() as u32).max(1), val)
+        }
+        "percent" => {
+            let scale = (val.clamp(5, 400) as f32) / 100.0;
+            (
+                ((w as f32 * scale).round() as u32).max(1),
+                ((h as f32 * scale).round() as u32).max(1),
+            )
+        }
+        _ => (w, h),
+    }
+}
+
+/// Crisp 5x7 built-in bitmap font renderer for text watermarks (zero external font file dependencies).
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch.to_ascii_uppercase() {
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+        '3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x0E, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        '@' => [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E],
+        '©' => [0x0E, 0x11, 0x15, 0x14, 0x15, 0x11, 0x0E],
+        _ => [0x00; 7],
+    }
+}
+
+fn draw_watermark_rgb8(img: &mut RgbImage, cfg: &ExportConfig) {
+    let text = cfg.watermark_text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let (w, h) = img.dimensions();
+    let scale = ((cfg.watermark_size as f32 / 7.0) * (w.min(h) as f32 / 1200.0).max(0.6))
+        .round()
+        .clamp(1.0, 14.0) as u32;
+    let char_w = 6 * scale;
+    let text_w = (text.chars().count() as u32) * char_w;
+    let text_h = 7 * scale;
+    let margin = (w.min(h) / 36).max(16);
+
+    let (x0, y0) = match cfg.watermark_position.as_str() {
+        "top_left" => (margin, margin),
+        "top_right" => (w.saturating_sub(text_w + margin), margin),
+        "bottom_left" => (margin, h.saturating_sub(text_h + margin)),
+        "center" => (
+            w.saturating_sub(text_w) / 2,
+            h.saturating_sub(text_h) / 2,
+        ),
+        _ => (
+            w.saturating_sub(text_w + margin),
+            h.saturating_sub(text_h + margin),
+        ),
+    };
+
+    let alpha = (cfg.watermark_opacity / 100.0).clamp(0.05, 1.0);
+
+    for (ci, ch) in text.chars().enumerate() {
+        let rows = glyph_5x7(ch);
+        let gx = x0 + (ci as u32) * char_w;
+        for (ry, bits) in rows.iter().enumerate() {
+            for rx in 0..5u32 {
+                if (bits >> (4 - rx)) & 1 == 1 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            // Subtle dark drop shadow
+                            let shx = gx + rx * scale + sx + scale / 2 + 1;
+                            let shy = y0 + (ry as u32) * scale + sy + scale / 2 + 1;
+                            if shx < w && shy < h {
+                                let p = img.get_pixel_mut(shx, shy);
+                                let sa = alpha * 0.45;
+                                *p = Rgb([
+                                    (p[0] as f32 * (1.0 - sa)) as u8,
+                                    (p[1] as f32 * (1.0 - sa)) as u8,
+                                    (p[2] as f32 * (1.0 - sa)) as u8,
+                                ]);
+                            }
+                            // White glyph foreground
+                            let px = gx + rx * scale + sx;
+                            let py = y0 + (ry as u32) * scale + sy;
+                            if px < w && py < h {
+                                let p = img.get_pixel_mut(px, py);
+                                *p = Rgb([
+                                    (p[0] as f32 * (1.0 - alpha) + 255.0 * alpha) as u8,
+                                    (p[1] as f32 * (1.0 - alpha) + 255.0 * alpha) as u8,
+                                    (p[2] as f32 * (1.0 - alpha) + 255.0 * alpha) as u8,
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn export_single_photo(
+    photo_path: &Path,
+    cfg: &ExportConfig,
+    seq: usize,
+) -> Result<Option<PathBuf>, String> {
+    let (exif, _) = read_exif_summary(photo_path);
+    let Some(out_path) = resolve_output_path(photo_path, cfg, seq, &exif.camera)? else {
+        return Ok(None);
+    };
+
+    let recipe = load_recipe(photo_path);
+    let (w, h, rgb) = render_full_pipeline(photo_path, &recipe)?;
+    let (tw, th) = compute_target_size(w, h, &cfg.resize_mode, cfg.resize_value);
+
+    // Output sharpening strength
+    let sharpen_sigma = match cfg.output_sharpen.as_str() {
+        "screen" => 0.7f32,
+        "print_low" => 1.0f32,
+        "print_high" => 1.4f32,
+        _ => 0.0f32,
+    };
+
+    if cfg.format == "tiff16" {
+        let mut img16 = rgb_f32_to_rgb16(w, h, &rgb);
+        if tw != w || th != h {
+            img16 = image::imageops::resize(&img16, tw, th, FilterType::Lanczos3);
+        }
+        DynamicImage::ImageRgb16(img16)
+            .save_with_format(&out_path, ImageFormat::Tiff)
+            .map_err(|e| format!("Failed saving 16-bit TIFF: {}", e))?;
+        return Ok(Some(out_path));
+    }
+
+    let mut img8 = rgb_f32_to_rgb8(w, h, &rgb);
+    if tw != w || th != h {
+        img8 = image::imageops::resize(&img8, tw, th, FilterType::Lanczos3);
+    }
+    if sharpen_sigma > 0.0 {
+        let dyn_img = DynamicImage::ImageRgb8(img8).unsharpen(sharpen_sigma, 2);
+        img8 = dyn_img.to_rgb8();
+    }
+    draw_watermark_rgb8(&mut img8, cfg);
+
+    match cfg.format.as_str() {
+        "png" => {
+            DynamicImage::ImageRgb8(img8)
+                .save_with_format(&out_path, ImageFormat::Png)
+                .map_err(|e| format!("PNG save failed: {}", e))?;
+        }
+        "tiff8" => {
+            DynamicImage::ImageRgb8(img8)
+                .save_with_format(&out_path, ImageFormat::Tiff)
+                .map_err(|e| format!("TIFF save failed: {}", e))?;
+        }
+        "webp" => {
+            DynamicImage::ImageRgb8(img8)
+                .save_with_format(&out_path, ImageFormat::WebP)
+                .map_err(|e| format!("WebP save failed: {}", e))?;
+        }
+        _ => {
+            let mut file = fs::File::create(&out_path).map_err(|e| e.to_string())?;
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut file,
+                cfg.quality.clamp(10, 100),
+            );
+            enc.encode_image(&img8)
+                .map_err(|e| format!("JPEG encode failed: {}", e))?;
+        }
+    }
+
+    Ok(Some(out_path))
+}
+
+pub async fn run_batch_export(
+    app: AppHandle,
+    job_id: String,
+    paths: Vec<String>,
+    config: ExportConfig,
+) -> Result<Vec<String>, String> {
+    EXPORT_CANCEL.store(false, Ordering::SeqCst);
+    let total = paths.len();
+    let mut exported = Vec::new();
+
+    for (idx, p_str) in paths.into_iter().enumerate() {
+        if EXPORT_CANCEL.load(Ordering::SeqCst) {
+            let _ = app.emit(
+                "export-progress",
+                ExportProgressEvent {
+                    job_id,
+                    current: idx,
+                    total,
+                    current_file: p_str,
+                    status: "cancelled".to_string(),
+                    error: None,
+                },
+            );
+            return Ok(exported);
+        }
+
+        let name = Path::new(&p_str)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&p_str)
+            .to_string();
+
+        let _ = app.emit(
+            "export-progress",
+            ExportProgressEvent {
+                job_id: job_id.clone(),
+                current: idx + 1,
+                total,
+                current_file: name.clone(),
+                status: "running".to_string(),
+                error: None,
+            },
+        );
+
+        let cfg_clone = config.clone();
+        let path_clone = p_str.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            export_single_photo(Path::new(&path_clone), &cfg_clone, idx + 1)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+        match res {
+            Ok(Some(out_p)) => exported.push(out_p.to_string_lossy().to_string()),
+            Ok(None) => {}
+            Err(err) => {
+                let _ = app.emit(
+                    "export-progress",
+                    ExportProgressEvent {
+                        job_id: job_id.clone(),
+                        current: idx + 1,
+                        total,
+                        current_file: name,
+                        status: "error".to_string(),
+                        error: Some(err.clone()),
+                    },
+                );
+                return Err(err);
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "export-progress",
+        ExportProgressEvent {
+            job_id,
+            current: total,
+            total,
+            current_file: "Complete".to_string(),
+            status: "done".to_string(),
+            error: None,
+        },
+    );
+
+    Ok(exported)
+}

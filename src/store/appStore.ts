@@ -1,0 +1,694 @@
+import { listen } from '@tauri-apps/api/event';
+import { create } from 'zustand';
+import {
+  cancelFolderThumbs,
+  countFolderItems,
+  getQuickRoots,
+  listAiModels,
+  loadRecipe,
+  readPhotoExif,
+  resetRecipe,
+  saveRecipe,
+  scanFolder,
+  startFolderThumbs,
+} from '../api/tauri';
+import {
+  type AiModelInfo,
+  type ColorLabel,
+  createDefaultLocalAdjustments,
+  createDefaultRecipe,
+  type EditRecipe,
+  type FlagState,
+  type FolderNode,
+  type MaskComponent,
+  type MaskLayer,
+  type MediaItem,
+  type ThumbBatchEvent,
+} from '../types/edit';
+
+export type AppModule = 'browse' | 'develop';
+export type BeforeAfterMode = 'off' | 'toggle' | 'split';
+export type ActiveTool =
+  | 'hand'
+  | 'crop'
+  | 'horizon'
+  | 'mask_linear'
+  | 'mask_radial'
+  | 'mask_brush'
+  | 'mask_erase'
+  | 'mask_sam';
+
+export interface HistogramData {
+  r: Uint32Array;
+  g: Uint32Array;
+  b: Uint32Array;
+  l: Uint32Array;
+  shadowClip: boolean;
+  highlightClip: boolean;
+}
+
+export interface ThumbProgress {
+  folder: string;
+  completed: number;
+  total: number;
+  threads: number;
+  active: boolean;
+}
+
+const FAV_STORAGE_KEY = 'luminary_favorite_folders_v1';
+
+function loadSavedFavorites(): FolderNode[] {
+  try {
+    const raw = localStorage.getItem(FAV_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+interface AppState {
+  module: AppModule;
+  quickRoots: FolderNode[];
+  favoriteFolders: FolderNode[];
+  folderCounts: Record<string, number>;
+  currentFolder: string;
+  mediaItems: MediaItem[];
+  scanning: boolean;
+  scanError: string | null;
+  thumbProgress: ThumbProgress;
+
+  // Browse Filters & Layout
+  thumbSize: number;
+  searchQuery: string;
+  minRating: number;
+  flagFilter: 'all' | FlagState;
+  colorFilter: 'all' | ColorLabel;
+  rawOnly: boolean;
+  sortBy: 'name' | 'date' | 'rating' | 'size';
+
+  // Selection
+  selectedPaths: string[];
+  activePath: string | null;
+
+  // Develop State
+  recipe: EditRecipe;
+  history: EditRecipe[];
+  future: EditRecipe[];
+  copiedRecipe: EditRecipe | null;
+  savingSidecar: boolean;
+  activeTool: ActiveTool;
+  activeMaskId: string | null;
+  brushRadius: number;
+  brushFeather: number;
+  brushFlow: number;
+  showMaskOverlay: boolean;
+  showClipping: boolean;
+  beforeAfterMode: BeforeAfterMode;
+  splitPos: number;
+  zoom: number;
+  histogram: HistogramData | null;
+
+  // AI & Modals
+  aiModels: AiModelInfo[];
+  aiModelsModalOpen: boolean;
+  exportModalOpen: boolean;
+  statusMessage: string;
+  maskRefreshNonce: number;
+
+  // Actions
+  initApp: () => Promise<void>;
+  setModule: (m: AppModule) => void;
+  openFolder: (path: string) => Promise<void>;
+  refreshFolder: () => Promise<void>;
+  toggleFavoriteFolder: (node: { name: string; path: string }) => void;
+  loadFolderCounts: (paths: string[]) => Promise<void>;
+  selectPhoto: (path: string, multi?: boolean, range?: boolean) => Promise<void>;
+  openInDevelop: (path: string) => Promise<void>;
+  stepPhoto: (delta: number) => Promise<void>;
+
+  updateRecipe: (updater: (r: EditRecipe) => EditRecipe, pushHistory?: boolean) => void;
+  patchRecipe: (patch: Partial<EditRecipe>, pushHistory?: boolean) => void;
+  commitHistoryPoint: (prev: EditRecipe) => void;
+  undo: () => void;
+  redo: () => void;
+  resetActiveRecipe: () => Promise<void>;
+  copySettings: () => void;
+  pasteSettingsToSelected: () => Promise<void>;
+
+  setRatingForSelected: (rating: number) => Promise<void>;
+  setFlagForSelected: (flag: FlagState) => Promise<void>;
+  setColorLabelForSelected: (color: ColorLabel) => Promise<void>;
+
+  addMaskLayer: (name: string, initialComponent?: MaskComponent) => string;
+  removeMaskLayer: (id: string) => void;
+  setActiveMaskId: (id: string | null) => void;
+  bumpMaskRefresh: () => void;
+
+  setActiveTool: (tool: ActiveTool) => void;
+  setBrushParams: (p: { radius?: number; feather?: number; flow?: number }) => void;
+  setShowMaskOverlay: (v: boolean) => void;
+  setShowClipping: (v: boolean) => void;
+  setBeforeAfterMode: (m: BeforeAfterMode) => void;
+  setSplitPos: (p: number) => void;
+  setZoom: (z: number) => void;
+  setHistogram: (h: HistogramData) => void;
+
+  setThumbSize: (sz: number) => void;
+  setFilter: (
+    patch: Partial<
+      Pick<AppState, 'searchQuery' | 'minRating' | 'flagFilter' | 'colorFilter' | 'rawOnly' | 'sortBy'>
+    >
+  ) => void;
+  setExportModalOpen: (v: boolean) => void;
+  setAiModelsModalOpen: (v: boolean) => void;
+  refreshAiModels: () => Promise<void>;
+  setStatusMessage: (msg: string) => void;
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let thumbListenerBound = false;
+let nextClientJobId = 1;
+let activeThumbJobId = 0;
+
+function scheduleSidecarSave(
+  path: string,
+  recipe: EditRecipe,
+  set: (partial: Partial<AppState>) => void
+) {
+  if (saveTimer) clearTimeout(saveTimer);
+  set({ savingSidecar: true });
+  saveTimer = setTimeout(async () => {
+    try {
+      await saveRecipe(path, recipe);
+      set({ savingSidecar: false });
+    } catch (err) {
+      set({ savingSidecar: false, statusMessage: `Sidecar save failed: ${String(err)}` });
+    }
+  }, 240);
+}
+
+export const useAppStore = create<AppState>((set, get) => ({
+  module: 'browse',
+  quickRoots: [],
+  favoriteFolders: loadSavedFavorites(),
+  folderCounts: {},
+  currentFolder: '',
+  mediaItems: [],
+  scanning: false,
+  scanError: null,
+  thumbProgress: { folder: '', completed: 0, total: 0, threads: 0, active: false },
+
+  thumbSize: 210,
+  searchQuery: '',
+  minRating: 0,
+  flagFilter: 'all',
+  colorFilter: 'all',
+  rawOnly: false,
+  sortBy: 'name',
+
+  selectedPaths: [],
+  activePath: null,
+
+  recipe: createDefaultRecipe(),
+  history: [],
+  future: [],
+  copiedRecipe: null,
+  savingSidecar: false,
+  activeTool: 'hand',
+  activeMaskId: null,
+  brushRadius: 0.06,
+  brushFeather: 0.5,
+  brushFlow: 0.85,
+  showMaskOverlay: false,
+  showClipping: false,
+  beforeAfterMode: 'off',
+  splitPos: 0.5,
+  zoom: 0,
+  histogram: null,
+
+  aiModels: [],
+  aiModelsModalOpen: false,
+  exportModalOpen: false,
+  statusMessage: 'Ready — No catalog required. Browse any folder directly.',
+  maskRefreshNonce: 0,
+
+  initApp: async () => {
+    if (!thumbListenerBound) {
+      thumbListenerBound = true;
+      listen<ThumbBatchEvent>('thumbs-batch', (ev) => {
+        const payload = ev.payload;
+        if (payload.jobId !== activeThumbJobId) return;
+        const cur = get().currentFolder;
+        if (payload.folder.toLowerCase() !== cur.toLowerCase()) return;
+
+        const updates = new Map(payload.items.map((it) => [it.path, it]));
+        set((s) => ({
+          mediaItems: s.mediaItems.map((m) => {
+            const u = updates.get(m.path);
+            if (!u) return m;
+            return {
+              ...m,
+              thumbReady: u.ok,
+              thumbFailed: !u.ok,
+              width: u.width || m.width,
+              height: u.height || m.height,
+              exif: u.exif.camera || u.exif.focalLength || u.exif.iso ? u.exif : m.exif,
+            };
+          }),
+          thumbProgress: {
+            folder: payload.folder,
+            completed: payload.completed,
+            total: payload.total,
+            threads: payload.threads,
+            active: !payload.done,
+          },
+          statusMessage: payload.done
+            ? `${s.mediaItems.length} photos ready in ${payload.folder}`
+            : `Generating previews: ${payload.completed} / ${payload.total} (${payload.threads} threads)`,
+        }));
+      }).catch(() => {});
+    }
+
+    try {
+      const [roots, models] = await Promise.all([getQuickRoots(), listAiModels()]);
+      set({ quickRoots: roots, aiModels: models });
+
+      // Load photo counts asynchronously for quick roots + favorites (non-recursive)
+      const countTargets = [
+        ...roots.filter((r) => !r.isDrive).map((r) => r.path),
+        ...get().favoriteFolders.map((f) => f.path),
+      ];
+      if (countTargets.length) {
+        get().loadFolderCounts(countTargets);
+      }
+
+      const pics = roots.find((r) => r.name === 'Pictures') ?? roots[0];
+      if (pics) {
+        await get().openFolder(pics.path);
+      }
+    } catch (e) {
+      set({ statusMessage: `Init warning: ${String(e)}` });
+    }
+  },
+
+  setModule: (m) => set({ module: m }),
+
+  toggleFavoriteFolder: (node) => {
+    const cur = get().favoriteFolders;
+    const exists = cur.some((f) => f.path.toLowerCase() === node.path.toLowerCase());
+    const next = exists
+      ? cur.filter((f) => f.path.toLowerCase() !== node.path.toLowerCase())
+      : [
+          ...cur,
+          { name: node.name || node.path.split(/[\\/]/).pop() || node.path, path: node.path, hasChildren: true },
+        ];
+    try {
+      localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota
+    }
+    set({ favoriteFolders: next });
+    if (!exists) {
+      get().loadFolderCounts([node.path]);
+    }
+  },
+
+  loadFolderCounts: async (paths) => {
+    const unique = Array.from(new Set(paths)).filter((p) => p && get().folderCounts[p] === undefined);
+    if (!unique.length) return;
+    try {
+      const counts = await countFolderItems(unique);
+      set((s) => ({ folderCounts: { ...s.folderCounts, ...counts } }));
+    } catch {
+      // ignore count errors on restricted system dirs
+    }
+  },
+
+  openFolder: async (path) => {
+    // Cancel any previous folder's thumbnail generation immediately
+    activeThumbJobId = 0;
+    cancelFolderThumbs().catch(() => {});
+
+    set({
+      currentFolder: path,
+      scanning: true,
+      scanError: null,
+      thumbProgress: { folder: path, completed: 0, total: 0, threads: 0, active: false },
+    });
+
+    try {
+      const items = await scanFolder(path, 420);
+      const prevActive = get().activePath;
+      const keepActive = items.find((i) => i.path === prevActive)?.path ?? items[0]?.path ?? null;
+
+      const missing = items.filter((i) => !i.thumbReady).map((i) => i.path);
+      const cachedCount = items.length - missing.length;
+
+      set((s) => ({
+        mediaItems: items,
+        scanning: false,
+        selectedPaths: keepActive ? [keepActive] : [],
+        activePath: keepActive,
+        folderCounts: { ...s.folderCounts, [path]: items.length },
+        thumbProgress:
+          missing.length > 0
+            ? { folder: path, completed: 0, total: missing.length, threads: 0, active: true }
+            : { folder: path, completed: items.length, total: items.length, threads: 0, active: false },
+        statusMessage:
+          missing.length > 0
+            ? `${items.length} photos (${cachedCount} cached) — generating ${missing.length} previews in parallel…`
+            : `${items.length} photo${items.length === 1 ? '' : 's'} in ${path}`,
+      }));
+
+      // Kick off multi-core batched thumbnail + EXIF generation strictly for missing items in THIS folder
+      if (missing.length > 0) {
+        const jobId = nextClientJobId++;
+        activeThumbJobId = jobId;
+        startFolderThumbs(jobId, path, missing, 420).catch(() => {});
+      }
+
+      if (keepActive) {
+        const rec = await loadRecipe(keepActive);
+        set({ recipe: rec, history: [], future: [], activeMaskId: rec.masks[0]?.id ?? null });
+        // Fetch EXIF lazily for active photo if not loaded yet
+        const activeItem = items.find((i) => i.path === keepActive);
+        if (activeItem && !activeItem.exif.camera && activeItem.width === 0) {
+          readPhotoExif(keepActive)
+            .then((info) => {
+              set((s) => ({
+                mediaItems: s.mediaItems.map((m) =>
+                  m.path === keepActive
+                    ? { ...m, exif: info.exif, width: info.width || m.width, height: info.height || m.height }
+                    : m
+                ),
+              }));
+            })
+            .catch(() => {});
+        }
+      }
+    } catch (err) {
+      set({ scanning: false, scanError: String(err), mediaItems: [] });
+    }
+  },
+
+  refreshFolder: async () => {
+    const cur = get().currentFolder;
+    if (cur) await get().openFolder(cur);
+  },
+
+  selectPhoto: async (path, multi = false, range = false) => {
+    const { selectedPaths, activePath, mediaItems } = get();
+    let nextSelected: string[];
+    if (range && activePath) {
+      const i0 = mediaItems.findIndex((m) => m.path === activePath);
+      const i1 = mediaItems.findIndex((m) => m.path === path);
+      if (i0 >= 0 && i1 >= 0) {
+        const lo = Math.min(i0, i1);
+        const hi = Math.max(i0, i1);
+        nextSelected = mediaItems.slice(lo, hi + 1).map((m) => m.path);
+      } else {
+        nextSelected = [path];
+      }
+    } else if (multi) {
+      if (selectedPaths.includes(path)) {
+        nextSelected = selectedPaths.length > 1 ? selectedPaths.filter((p) => p !== path) : [path];
+      } else {
+        nextSelected = [...selectedPaths, path];
+      }
+    } else {
+      nextSelected = [path];
+    }
+
+    set({ selectedPaths: nextSelected, activePath: path });
+    try {
+      const rec = await loadRecipe(path);
+      set({
+        recipe: rec,
+        history: [],
+        future: [],
+        activeMaskId: rec.masks[0]?.id ?? null,
+      });
+    } catch {
+      set({ recipe: createDefaultRecipe(), history: [], future: [], activeMaskId: null });
+    }
+
+    // Populate EXIF on demand for selected item if not yet loaded
+    const item = mediaItems.find((m) => m.path === path);
+    if (item && !item.exif.camera && item.width === 0) {
+      readPhotoExif(path)
+        .then((info) => {
+          set((s) => ({
+            mediaItems: s.mediaItems.map((m) =>
+              m.path === path
+                ? { ...m, exif: info.exif, width: info.width || m.width, height: info.height || m.height }
+                : m
+            ),
+          }));
+        })
+        .catch(() => {});
+    }
+  },
+
+  openInDevelop: async (path) => {
+    await get().selectPhoto(path, false, false);
+    set({ module: 'develop', zoom: 0 });
+  },
+
+  stepPhoto: async (delta) => {
+    const { mediaItems, activePath } = get();
+    if (!mediaItems.length) return;
+    const idx = mediaItems.findIndex((m) => m.path === activePath);
+    const nextIdx = Math.min(mediaItems.length - 1, Math.max(0, (idx < 0 ? 0 : idx) + delta));
+    const next = mediaItems[nextIdx];
+    if (next && next.path !== activePath) {
+      await get().selectPhoto(next.path, false, false);
+    }
+  },
+
+  updateRecipe: (updater, pushHistory = false) => {
+    const { recipe, activePath, history, mediaItems } = get();
+    const next = updater(structuredClone(recipe));
+    const nextHistory = pushHistory ? [...history.slice(-49), recipe] : history;
+
+    const nextMedia = activePath
+      ? mediaItems.map((m) =>
+          m.path === activePath
+            ? {
+                ...m,
+                hasSidecar: true,
+                rating: next.rating,
+                flag: next.flag,
+                colorLabel: next.colorLabel,
+              }
+            : m
+        )
+      : mediaItems;
+
+    set({
+      recipe: next,
+      history: nextHistory,
+      future: pushHistory ? [] : get().future,
+      mediaItems: nextMedia,
+    });
+    if (activePath) {
+      scheduleSidecarSave(activePath, next, set);
+    }
+  },
+
+  patchRecipe: (patch, pushHistory = false) => {
+    get().updateRecipe((r) => ({ ...r, ...patch }), pushHistory);
+  },
+
+  commitHistoryPoint: (prev) => {
+    set((s) => ({ history: [...s.history.slice(-49), prev], future: [] }));
+  },
+
+  undo: () => {
+    const { history, recipe, future, activePath } = get();
+    if (!history.length) return;
+    const prev = history[history.length - 1];
+    set({
+      recipe: prev,
+      history: history.slice(0, -1),
+      future: [recipe, ...future.slice(0, 49)],
+    });
+    if (activePath) scheduleSidecarSave(activePath, prev, set);
+  },
+
+  redo: () => {
+    const { history, recipe, future, activePath } = get();
+    if (!future.length) return;
+    const next = future[0];
+    set({
+      recipe: next,
+      history: [...history, recipe],
+      future: future.slice(1),
+    });
+    if (activePath) scheduleSidecarSave(activePath, next, set);
+  },
+
+  resetActiveRecipe: async () => {
+    const { activePath, recipe } = get();
+    if (!activePath) return;
+    const prev = structuredClone(recipe);
+    const fresh = await resetRecipe(activePath);
+    set((s) => ({
+      recipe: fresh,
+      history: [...s.history.slice(-49), prev],
+      future: [],
+      activeMaskId: null,
+      mediaItems: s.mediaItems.map((m) =>
+        m.path === activePath
+          ? { ...m, hasSidecar: false, rating: 0, flag: 'none', colorLabel: 'none' }
+          : m
+      ),
+      statusMessage: 'Reset all edits and removed sidecar.',
+    }));
+  },
+
+  copySettings: () => {
+    set({
+      copiedRecipe: structuredClone(get().recipe),
+      statusMessage: 'Copied Develop settings to clipboard.',
+    });
+  },
+
+  pasteSettingsToSelected: async () => {
+    const { copiedRecipe, selectedPaths, activePath } = get();
+    if (!copiedRecipe || !selectedPaths.length) return;
+    for (const p of selectedPaths) {
+      const existing = await loadRecipe(p);
+      const merged: EditRecipe = {
+        ...structuredClone(copiedRecipe),
+        rating: existing.rating,
+        flag: existing.flag,
+        colorLabel: existing.colorLabel,
+        tags: existing.tags,
+        masks: existing.masks,
+      };
+      await saveRecipe(p, merged);
+      if (p === activePath) {
+        set((s) => ({
+          history: [...s.history.slice(-49), s.recipe],
+          recipe: merged,
+        }));
+      }
+    }
+    set((s) => ({
+      mediaItems: s.mediaItems.map((m) =>
+        selectedPaths.includes(m.path) ? { ...m, hasSidecar: true } : m
+      ),
+      statusMessage: `Pasted Develop settings to ${selectedPaths.length} photo(s).`,
+    }));
+  },
+
+  setRatingForSelected: async (rating) => {
+    const { selectedPaths, activePath } = get();
+    for (const p of selectedPaths) {
+      const rec = p === activePath ? structuredClone(get().recipe) : await loadRecipe(p);
+      rec.rating = rec.rating === rating ? 0 : rating;
+      await saveRecipe(p, rec);
+      if (p === activePath) set({ recipe: rec });
+    }
+    set((s) => ({
+      mediaItems: s.mediaItems.map((m) =>
+        selectedPaths.includes(m.path)
+          ? { ...m, hasSidecar: true, rating: m.rating === rating ? 0 : rating }
+          : m
+      ),
+    }));
+  },
+
+  setFlagForSelected: async (flag) => {
+    const { selectedPaths, activePath } = get();
+    for (const p of selectedPaths) {
+      const rec = p === activePath ? structuredClone(get().recipe) : await loadRecipe(p);
+      rec.flag = flag;
+      await saveRecipe(p, rec);
+      if (p === activePath) set({ recipe: rec });
+    }
+    set((s) => ({
+      mediaItems: s.mediaItems.map((m) =>
+        selectedPaths.includes(m.path) ? { ...m, hasSidecar: true, flag } : m
+      ),
+    }));
+  },
+
+  setColorLabelForSelected: async (colorLabel) => {
+    const { selectedPaths, activePath } = get();
+    for (const p of selectedPaths) {
+      const rec = p === activePath ? structuredClone(get().recipe) : await loadRecipe(p);
+      rec.colorLabel = rec.colorLabel === colorLabel ? 'none' : colorLabel;
+      await saveRecipe(p, rec);
+      if (p === activePath) set({ recipe: rec });
+    }
+    set((s) => ({
+      mediaItems: s.mediaItems.map((m) =>
+        selectedPaths.includes(m.path)
+          ? { ...m, hasSidecar: true, colorLabel: m.colorLabel === colorLabel ? 'none' : colorLabel }
+          : m
+      ),
+    }));
+  },
+
+  addMaskLayer: (name, initialComponent) => {
+    const id = `mask_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const newLayer: MaskLayer = {
+      id,
+      name,
+      enabled: true,
+      invert: false,
+      opacity: 100,
+      components: initialComponent ? [initialComponent] : [],
+      adjustments: createDefaultLocalAdjustments(),
+    };
+    get().updateRecipe((r) => {
+      r.masks.push(newLayer);
+      return r;
+    }, true);
+    set({ activeMaskId: id, showMaskOverlay: true });
+    return id;
+  },
+
+  removeMaskLayer: (id) => {
+    get().updateRecipe((r) => {
+      r.masks = r.masks.filter((m) => m.id !== id);
+      return r;
+    }, true);
+    const remaining = get().recipe.masks;
+    set({ activeMaskId: remaining[0]?.id ?? null });
+  },
+
+  setActiveMaskId: (id) => set({ activeMaskId: id }),
+  bumpMaskRefresh: () => set((s) => ({ maskRefreshNonce: s.maskRefreshNonce + 1 })),
+
+  setActiveTool: (tool) => set({ activeTool: tool }),
+  setBrushParams: (p) =>
+    set((s) => ({
+      brushRadius: p.radius ?? s.brushRadius,
+      brushFeather: p.feather ?? s.brushFeather,
+      brushFlow: p.flow ?? s.brushFlow,
+    })),
+  setShowMaskOverlay: (v) => set({ showMaskOverlay: v }),
+  setShowClipping: (v) => set({ showClipping: v }),
+  setBeforeAfterMode: (m) => set({ beforeAfterMode: m }),
+  setSplitPos: (p) => set({ splitPos: Math.min(0.98, Math.max(0.02, p)) }),
+  setZoom: (z) => set({ zoom: z }),
+  setHistogram: (h) => set({ histogram: h }),
+
+  setThumbSize: (thumbSize) => set({ thumbSize }),
+  setFilter: (patch) => set(patch),
+  setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
+  setAiModelsModalOpen: (aiModelsModalOpen) => set({ aiModelsModalOpen }),
+  refreshAiModels: async () => {
+    try {
+      const models = await listAiModels();
+      set({ aiModels: models });
+    } catch {
+      // ignore
+    }
+  },
+  setStatusMessage: (statusMessage) => set({ statusMessage }),
+}));
