@@ -126,4 +126,4 @@ Why this beats plain Python (and pure-Rust UI):
 - [ ] **Auto-Tone & Eyedropper White Balance** (click neutral gray point on canvas to compute exact Temp/Tint)
 - [ ] **Live UI & AI End-to-End QA**: Test with real camera RAW files (CR2/CR3/NEF/ARW/DNG), download SCUNet/BiRefNet/SegFormer/MobileSAM via Model Manager, verify DirectML GPU speed & visual parity between WebGL2 preview and Rust full-res export
 - [ ] **Export Presets Save/Load**
-- [ ] **Windows Installer Packaging**: Run `npm run tauri build` (NSIS / MSI installer) + Windows Defender CFA note for writing sidecars into protected `Pictures`/`Documents` folders
+- [x] **Windows Installer Packaging**: Built `Kehys RAW_0.1.0_x64-setup.exe` (10.28 MiB NSIS) & `Kehys RAW_0.1.0_x64_en-US.msi` (15.13 MiB) + automated GitHub Releases workflow (`.github/workflows/release.yml`) for Windows x64 + macOS Apple Silicon & Intel `.dmg`

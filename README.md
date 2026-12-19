@@ -10,6 +10,15 @@
 
 ![Kehys RAW Develop Darkroom](docs/screenshots/develop.png)
 
+## Download & Install
+
+Grab the latest pre-built installer from **[GitHub Releases](https://github.com/honkamies/Kehys/releases)**:
+- **Windows (x64):** `Kehys RAW_*_x64-setup.exe` *(NSIS installer — no admin required)* or `.msi`
+- **macOS (Apple Silicon M1–M4):** `Kehys RAW_*_aarch64.dmg`
+- **macOS (Intel):** `Kehys RAW_*_x64.dmg`
+
+> *Note:* Because open-source builds aren't signed with a paid Apple/Microsoft certificate yet, on first launch click **More info → Run anyway** (Windows SmartScreen) or **Right-click → Open** (macOS Gatekeeper).
+
 ---
 
 ## Why Kehys RAW?

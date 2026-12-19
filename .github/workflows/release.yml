@@ -1,0 +1,73 @@
+name: Release Kehys RAW Installers (Windows & macOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: false
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: '--bundles nsis,msi'
+          - platform: macos-latest
+            args: '--target aarch64-apple-darwin --bundles dmg'
+          - platform: macos-latest
+            args: '--target x86_64-apple-darwin --bundles dmg'
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and publish installers via Tauri Action
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          releaseName: 'Kehys RAW __VERSION__'
+          releaseBody: |
+            ## Kehys RAW — Catalog-Free RAW Browser, WebGL2 Editor & Local ONNX AI
+
+            ### Downloads
+            - **Windows (x64):** Download `Kehys.RAW_*_x64-setup.exe` (recommended, no admin required) or `.msi`
+            - **macOS (Apple Silicon M1/M2/M3/M4):** Download `Kehys.RAW_*_aarch64.dmg`
+            - **macOS (Intel):** Download `Kehys.RAW_*_x64.dmg`
+
+            > **Note on unsigned open-source builds:** On first launch, Windows SmartScreen or macOS Gatekeeper may show an unknown publisher warning because this open-source build is not yet code-signed with a paid developer certificate. On Windows click **More info → Run anyway**; on macOS right-click the app → **Open** (or `xattr -cr "/Applications/Kehys RAW.app"`).
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
