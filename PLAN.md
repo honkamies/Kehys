@@ -6,11 +6,16 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (Core Phases 0–5 + Browse 32-Core Performance Overhaul COMPLETE!)
-- **Last Updated:** 2026-12-19
-- **Build Status:** **GREEN**
-  - Frontend: `tsc --noEmit` (0 errors) + `vite build` (`dist/` built in 1.46s)
-  - Rust Backend: `cargo test --locked` + `cargo build --locked` (native `.exe` built)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.0` Production Release!)
+- **Last Updated:** 2026-12-20
+- **Build Status:** **GREEN** (`v0.2.0` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.0`:**
+  - Full Lightroom keyboard navigation (`Esc` smart back/unzoom, 2D Browse grid arrows, Develop filmstrip arrows, `Enter`/`Space`/`Z`/`+`/`-`/`0`/`R`/`H`/`B`/`S`/`\`).
+  - Disk-backed Preset Saving System (`%LOCALAPPDATA%/KehysRAW/presets/*.kehys-preset.json`) with selective parameter checkboxes, groups, update, delete, import/export, and Browse batch apply.
+  - Non-destructive 8-handle Crop Box with aspect-ratio lock, `Enter`/double-click commit, and automatic zoom-to-fit.
+  - Modern Mask Brush ergonomics (`Scroll`/`Ctrl+Scroll` Size, `Shift+Scroll` Feather, `Alt+Scroll` Flow, `Alt`-hold temporary eraser, dual-ring feather cursor, floating HUD).
+  - True-original Before/After shader bypass (including AI Denoise) + pixel-aligned draggable Split Compare curtain (`S`).
+  - Real Windows drive volume labels + account-free Hugging Face AI Model downloader with MB/s progress, inline errors, cancel, and ETag update checking.
 - **Completed Since Initial Test Run (Browse Performance & Folder UX):**
   - Replaced synchronous protocol & 6-connection WebView bottleneck with **asynchronous `luminary://` protocol** + **all-CPU-core batched `rayon` thumbnail worker** (`src-tauri/src/thumb_worker.rs`) that processes ONLY the active folder in batches (`clamp(num_threads, 12..32)`) and cancels immediately on folder switch.
   - Added **Tier-1 Fast RAW Header JPEG Extractor** (`extract_fast_raw_header_preview` in `media.rs`) reading only the first 3.5 MB (never reading full 50 MB RAWs or demosaicing for Browse thumbnails) + extracting EXIF from the same buffer.
