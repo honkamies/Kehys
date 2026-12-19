@@ -784,19 +784,36 @@ export const DevelopViewport: React.FC = () => {
 
           <button
             className={`btn ${beforeAfterMode === 'toggle' ? 'btn-active' : ''}`}
-            onClick={() => setBeforeAfterMode(beforeAfterMode === 'toggle' ? 'off' : 'toggle')}
-            title="Before / After Toggle (\)"
+            onMouseDown={(e) => {
+              // Hold to peek at original if currently off; click also toggles
+              if (e.button === 0 && beforeAfterMode === 'off') {
+                e.currentTarget.dataset.peeking = '1';
+                setBeforeAfterMode('toggle');
+              }
+            }}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              if (e.currentTarget.dataset.peeking === '1') {
+                e.currentTarget.dataset.peeking = '';
+                return;
+              }
+              setBeforeAfterMode(beforeAfterMode === 'toggle' ? 'off' : 'toggle');
+            }}
+            title="Compare Original vs Edited (\)"
           >
             <Columns2 size={13} />
-            Before
+            {beforeAfterMode === 'toggle' ? 'Original (ON)' : 'Original (\\)'}
           </button>
           <button
-            className={`btn ${beforeAfterMode === 'split' ? 'btn-active' : ''}`}
-            onClick={() => setBeforeAfterMode(beforeAfterMode === 'split' ? 'off' : 'split')}
-            title="Split-Screen Curtain Compare"
+            className={`btn ${beforeAfterMode === 'split' ? 'btn-primary' : ''}`}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setBeforeAfterMode(beforeAfterMode === 'split' ? 'off' : 'split');
+            }}
+            title="Interactive Split-Screen Compare Curtain — drag line across image (S)"
           >
             <SplitSquareHorizontal size={13} />
-            Split
+            Split Compare (S)
           </button>
           <button
             className={`btn ${showMaskOverlay ? 'btn-active' : ''}`}
@@ -1075,55 +1092,127 @@ export const DevelopViewport: React.FC = () => {
           </div>
         )}
 
-        {/* Split-Screen Draggable Divider */}
-        {beforeAfterMode === 'split' && (
+        {/* Split-Screen Draggable Compare Curtain (Pixel-Aligned to Image Canvas!) */}
+        {beforeAfterMode === 'split' && canvasBox.width > 0 && (
           <div
             onPointerDown={(e) => {
               e.stopPropagation();
               setDraggingSplit(true);
               (e.currentTarget as Element).setPointerCapture(e.pointerId);
             }}
+            onPointerMove={(e) => {
+              if (!draggingSplit) return;
+              const pt = getNormCanvasCoords(e);
+              if (pt) setSplitPos(pt.x);
+            }}
+            onPointerUp={() => setDraggingSplit(false)}
             style={{
               position: 'absolute',
-              top: 0,
-              bottom: 0,
-              left: `${splitPos * 100}%`,
-              width: 3,
-              background: 'var(--accent)',
+              top: canvasBox.top,
+              height: canvasBox.height,
+              left: canvasBox.left + splitPos * canvasBox.width,
+              width: 24,
+              transform: 'translateX(-50%)',
               cursor: 'ew-resize',
-              zIndex: 10,
-              boxShadow: '0 0 8px rgba(0,0,0,0.9)',
+              zIndex: 25,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
+            {/* Crisp vertical split line */}
             <div
               style={{
-                position: 'absolute',
-                top: 12,
-                right: 8,
-                background: 'rgba(0,0,0,0.75)',
-                padding: '2px 6px',
-                borderRadius: 3,
-                fontSize: 10,
-                fontWeight: 700,
+                width: 2,
+                height: '100%',
+                background: 'var(--accent)',
+                boxShadow: '0 0 8px rgba(0,0,0,0.95)',
               }}
-            >
-              BEFORE
-            </div>
+            />
+            {/* Circular draggable ◀ ▶ grip handle */}
             <div
               style={{
                 position: 'absolute',
-                top: 12,
-                left: 8,
-                background: 'rgba(0,0,0,0.75)',
-                padding: '2px 6px',
-                borderRadius: 3,
-                fontSize: 10,
-                fontWeight: 700,
+                width: 30,
+                height: 30,
+                borderRadius: '50%',
+                background: 'rgba(18, 18, 18, 0.9)',
+                border: '2px solid var(--accent)',
                 color: 'var(--accent)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 11,
+                fontWeight: 700,
+                letterSpacing: 2,
+                boxShadow: '0 2px 10px rgba(0,0,0,0.85)',
+                userSelect: 'none',
               }}
             >
-              AFTER
+              ◀▶
             </div>
+            {/* ORIGINAL / EDITED labels */}
+            <div
+              style={{
+                position: 'absolute',
+                top: 10,
+                right: 18,
+                background: 'rgba(14,14,14,0.82)',
+                border: '1px solid rgba(255,255,255,0.2)',
+                padding: '2px 7px',
+                borderRadius: 4,
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.06em',
+                color: '#e6e6e6',
+                whiteSpace: 'nowrap',
+                pointerEvents: 'none',
+              }}
+            >
+              BEFORE (ORIGINAL)
+            </div>
+            <div
+              style={{
+                position: 'absolute',
+                top: 10,
+                left: 18,
+                background: 'rgba(14,14,14,0.82)',
+                border: '1px solid rgba(229,169,60,0.55)',
+                padding: '2px 7px',
+                borderRadius: 4,
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.06em',
+                color: 'var(--accent)',
+                whiteSpace: 'nowrap',
+                pointerEvents: 'none',
+              }}
+            >
+              AFTER (EDITED)
+            </div>
+          </div>
+        )}
+
+        {/* Single-View Original Banner */}
+        {beforeAfterMode === 'toggle' && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 12,
+              left: 16,
+              background: 'rgba(14,14,14,0.85)',
+              border: '1px solid rgba(255,255,255,0.25)',
+              padding: '3px 9px',
+              borderRadius: 4,
+              fontSize: 10.5,
+              fontWeight: 700,
+              letterSpacing: '0.06em',
+              color: '#fff',
+              pointerEvents: 'none',
+              zIndex: 20,
+            }}
+          >
+            BEFORE (ORIGINAL) — Press \ to return
           </div>
         )}
 
@@ -1303,6 +1392,24 @@ export const DevelopViewport: React.FC = () => {
             {recipe.crop.straighten > 0 ? '+' : ''}
             {recipe.crop.straighten.toFixed(1)}°
           </span>
+        </div>
+
+        <div className="under-bar-divider" />
+
+        {/* Quick Split Compare shortcut right under image */}
+        <div className="under-bar-group">
+          <button
+            className={`btn ${beforeAfterMode === 'split' ? 'btn-primary' : ''}`}
+            style={{ padding: '3px 8px' }}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setBeforeAfterMode(beforeAfterMode === 'split' ? 'off' : 'split');
+            }}
+            title="Drag Before/After Split Curtain across the image (S)"
+          >
+            <SplitSquareHorizontal size={12} />
+            Compare (S)
+          </button>
         </div>
 
         <div className="under-bar-divider" />

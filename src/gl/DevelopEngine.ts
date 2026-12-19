@@ -146,11 +146,13 @@ void main() {
     return;
   }
 
-  vec3 col = sampleSource(suv);
+  // True untouched original for Before/After & Split Compare (bypasses AI Denoise + all edits!)
   if (u_bypassAll == 1) {
-    outColor = vec4(col, 1.0);
+    outColor = vec4(texture(u_image, suv).rgb, 1.0);
     return;
   }
+
+  vec3 col = sampleSource(suv);
 
   // Fast GPU bilateral Luma & Chroma Denoise
   if (u_denoiseLuma > 0.01 || u_denoiseColor > 0.01) {
