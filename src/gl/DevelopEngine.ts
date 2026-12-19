@@ -708,8 +708,14 @@ export class DevelopEngine {
     const cropY = opts.bypassCrop ? 0 : recipe.crop.y;
     const cropW = opts.bypassCrop ? 1 : recipe.crop.w;
     const cropH = opts.bypassCrop ? 1 : recipe.crop.h;
-    const outW = Math.max(64, Math.min(2048, Math.round(rw * Math.max(0.05, cropW))));
-    const outH = Math.max(64, Math.min(2048, Math.round(rh * Math.max(0.05, cropH))));
+    // Always keep cropped output high-res (long edge up to 1600-2048px) so cropped area zooms crisply to fill the viewport
+    const rawW = Math.max(16, rw * Math.max(0.05, cropW));
+    const rawH = Math.max(16, rh * Math.max(0.05, cropH));
+    const longEdge = Math.max(rawW, rawH);
+    const targetLong = Math.min(2048, Math.max(1400, longEdge));
+    const scale = targetLong / longEdge;
+    const outW = Math.max(64, Math.round(rawW * scale));
+    const outH = Math.max(64, Math.round(rawH * scale));
 
     if (gl.canvas.width !== outW || gl.canvas.height !== outH) {
       gl.canvas.width = outW;

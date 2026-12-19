@@ -21,7 +21,7 @@ import { DevelopEngine } from '../../gl/DevelopEngine';
 import { useAppStore } from '../../store/appStore';
 import { createDefaultRecipe } from '../../types/edit';
 
-type CropDragMode = 'move' | 'nw' | 'ne' | 'sw' | 'se';
+type CropDragMode = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e';
 type AspectPreset = 'free' | 'orig' | '3:2' | '4:5' | '16:9' | '1:1';
 
 const ASPECT_PRESETS: { id: AspectPreset; label: string; ratio: number | null }[] = [
@@ -91,6 +91,7 @@ export const DevelopViewport: React.FC = () => {
     y1: number;
   } | null>(null);
   const [canvasBox, setCanvasBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  const [stageSize, setStageSize] = useState({ width: 900, height: 600 });
   const cropDragRef = useRef<{
     mode: CropDragMode;
     startX: number;
@@ -100,12 +101,18 @@ export const DevelopViewport: React.FC = () => {
 
   const snapshot = () => commitHistoryPoint(structuredClone(recipe));
 
-  // Measure canvas rectangle inside stage so Crop/Horizon overlays align pixel-accurately
+  // Measure stage & canvas rectangle so Crop/Horizon overlays and fit-to-stage sizing stay pixel-accurate
   const syncCanvasBox = () => {
     const stage = stageRef.current;
     const canvas = canvasRef.current;
-    if (!stage || !canvas) return;
+    if (!stage) return;
     const sr = stage.getBoundingClientRect();
+    setStageSize((prev) =>
+      Math.abs(prev.width - sr.width) > 1 || Math.abs(prev.height - sr.height) > 1
+        ? { width: sr.width, height: sr.height }
+        : prev
+    );
+    if (!canvas) return;
     const cr = canvas.getBoundingClientRect();
     setCanvasBox({
       left: cr.left - sr.left,
@@ -333,6 +340,18 @@ export const DevelopViewport: React.FC = () => {
     if (drag.mode === 'move') {
       x = Math.min(1 - o.w, Math.max(0, o.x + dx));
       y = Math.min(1 - o.h, Math.max(0, o.y + dy));
+    } else if (drag.mode === 'n') {
+      const ny = Math.min(o.y + o.h - minSz, Math.max(0, o.y + dy));
+      h = o.y + o.h - ny;
+      y = ny;
+    } else if (drag.mode === 's') {
+      h = Math.min(1 - o.y, Math.max(minSz, o.h + dy));
+    } else if (drag.mode === 'w') {
+      const nx = Math.min(o.x + o.w - minSz, Math.max(0, o.x + dx));
+      w = o.x + o.w - nx;
+      x = nx;
+    } else if (drag.mode === 'e') {
+      w = Math.min(1 - o.x, Math.max(minSz, o.w + dx));
     } else if (drag.mode === 'nw') {
       const nx = Math.min(o.x + o.w - minSz, Math.max(0, o.x + dx));
       const ny = Math.min(o.y + o.h - minSz, Math.max(0, o.y + dy));
@@ -353,6 +372,33 @@ export const DevelopViewport: React.FC = () => {
     } else if (drag.mode === 'se') {
       w = Math.min(1 - o.x, Math.max(minSz, o.w + dx));
       h = Math.min(1 - o.y, Math.max(minSz, o.h + dy));
+    }
+
+    // Maintain locked aspect ratio when an aspect preset (3:2, 4:5, 16:9, 1:1, Orig) is active
+    if (drag.mode !== 'move' && aspectPreset !== 'free') {
+      const spec = ASPECT_PRESETS.find((p) => p.id === aspectPreset);
+      const engine = engineRef.current;
+      const rot = ((recipe.crop.rotate90 % 360) + 360) % 360;
+      const imgW = engine ? (rot === 90 || rot === 270 ? engine.imageHeight : engine.imageWidth) : 3;
+      const imgH = engine ? (rot === 90 || rot === 270 ? engine.imageWidth : engine.imageHeight) : 2;
+      const imgAspect = imgW / Math.max(1, imgH);
+      const targetAspect = spec?.ratio === -1 ? imgAspect : spec?.ratio ?? null;
+      if (targetAspect) {
+        // normalized aspect = (w * imgAspect) / h = targetAspect => h = w * imgAspect / targetAspect
+        if (drag.mode === 'n' || drag.mode === 's') {
+          const nw = Math.min(1 - x, Math.max(minSz, (h * targetAspect) / imgAspect));
+          w = nw;
+          h = (w * imgAspect) / targetAspect;
+        } else {
+          const nh = (w * imgAspect) / targetAspect;
+          if (y + nh <= 1) {
+            h = nh;
+          } else {
+            h = 1 - y;
+            w = (h * targetAspect) / imgAspect;
+          }
+        }
+      }
     }
 
     patchRecipe({ crop: { ...recipe.crop, x, y, w, h } });
@@ -640,20 +686,36 @@ export const DevelopViewport: React.FC = () => {
       })()
     : 0;
 
+  // Compute exact fit-to-stage dimensions so cropped regions always zoom up cleanly to fill 94% of the viewport
+  const engine = engineRef.current;
+  const rotDeg = ((recipe.crop.rotate90 % 360) + 360) % 360;
+  const baseW = engine ? (rotDeg === 90 || rotDeg === 270 ? engine.imageHeight : engine.imageWidth) : 3;
+  const baseH = engine ? (rotDeg === 90 || rotDeg === 270 ? engine.imageWidth : engine.imageHeight) : 2;
+  const effW = activeTool === 'crop' ? baseW : baseW * Math.max(0.05, recipe.crop.w);
+  const effH = activeTool === 'crop' ? baseH : baseH * Math.max(0.05, recipe.crop.h);
+  const effAspect = effW / Math.max(1, effH);
+  const maxStageW = Math.max(120, stageSize.width * 0.94);
+  const maxStageH = Math.max(120, stageSize.height * 0.94);
+  let fitW = maxStageW;
+  let fitH = fitW / effAspect;
+  if (fitH > maxStageH) {
+    fitH = maxStageH;
+    fitW = fitH * effAspect;
+  }
+
   const canvasScaleStyle: React.CSSProperties =
     zoom === 0 || activeTool === 'crop'
       ? {
-          maxWidth: '94%',
-          maxHeight: '94%',
-          width: 'auto',
-          height: 'auto',
-          objectFit: 'contain',
+          width: `${Math.round(fitW)}px`,
+          height: `${Math.round(fitH)}px`,
+          display: 'block',
           boxShadow: '0 12px 48px rgba(0,0,0,0.65)',
         }
       : {
+          width: `${Math.round(fitW)}px`,
+          height: `${Math.round(fitH)}px`,
+          display: 'block',
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-          maxWidth: '94%',
-          maxHeight: '94%',
           boxShadow: '0 12px 48px rgba(0,0,0,0.65)',
         };
 
@@ -671,7 +733,8 @@ export const DevelopViewport: React.FC = () => {
           </button>
           <button
             className={`btn btn-icon ${activeTool === 'crop' ? 'btn-active' : 'btn-ghost'}`}
-            onClick={() => {
+            onClick={(e) => {
+              e.currentTarget.blur();
               if (activeTool !== 'crop') {
                 setZoom(0);
                 setPan({ x: 0, y: 0 });
@@ -854,6 +917,11 @@ export const DevelopViewport: React.FC = () => {
               onPointerUp={() => {
                 cropDragRef.current = null;
               }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setActiveTool('hand');
+                setStatusMessage('Crop applied (non-destructive — press R anytime to re-adjust).');
+              }}
               style={{
                 position: 'absolute',
                 left: `${recipe.crop.x * 100}%`,
@@ -861,7 +929,7 @@ export const DevelopViewport: React.FC = () => {
                 width: `${recipe.crop.w * 100}%`,
                 height: `${recipe.crop.h * 100}%`,
                 border: '1.5px solid #ffffff',
-                boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.58)',
+                boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)',
                 cursor: 'move',
                 pointerEvents: 'auto',
               }}
@@ -877,6 +945,12 @@ export const DevelopViewport: React.FC = () => {
               <div className="crop-handle" style={{ left: '100%', top: '0%', cursor: 'nesw-resize' }} onPointerDown={(e) => startCropDrag('ne', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
               <div className="crop-handle" style={{ left: '0%', top: '100%', cursor: 'nesw-resize' }} onPointerDown={(e) => startCropDrag('sw', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
               <div className="crop-handle" style={{ left: '100%', top: '100%', cursor: 'nwse-resize' }} onPointerDown={(e) => startCropDrag('se', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
+
+              {/* 4 Edge Midpoint Handles */}
+              <div className="crop-handle" style={{ left: '50%', top: '0%', width: 22, height: 7, cursor: 'ns-resize' }} onPointerDown={(e) => startCropDrag('n', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
+              <div className="crop-handle" style={{ left: '50%', top: '100%', width: 22, height: 7, cursor: 'ns-resize' }} onPointerDown={(e) => startCropDrag('s', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
+              <div className="crop-handle" style={{ left: '0%', top: '50%', width: 7, height: 22, cursor: 'ew-resize' }} onPointerDown={(e) => startCropDrag('w', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
+              <div className="crop-handle" style={{ left: '100%', top: '50%', width: 7, height: 22, cursor: 'ew-resize' }} onPointerDown={(e) => startCropDrag('e', e)} onPointerMove={updateCropDrag} onPointerUp={() => { cropDragRef.current = null; }} />
             </div>
           </div>
         )}
@@ -1024,7 +1098,8 @@ export const DevelopViewport: React.FC = () => {
           <button
             className={`btn ${activeTool === 'crop' ? 'btn-primary' : ''}`}
             style={{ padding: '3px 9px' }}
-            onClick={() => {
+            onClick={(e) => {
+              e.currentTarget.blur();
               if (activeTool !== 'crop') {
                 setZoom(0);
                 setPan({ x: 0, y: 0 });
@@ -1033,10 +1108,10 @@ export const DevelopViewport: React.FC = () => {
                 setActiveTool('hand');
               }
             }}
-            title="Toggle Interactive Crop Box (R)"
+            title="Toggle Interactive Crop Box (R) • Press Enter or Double-Click box to apply"
           >
             {activeTool === 'crop' ? <Check size={12} /> : <Crop size={12} />}
-            {activeTool === 'crop' ? 'Done Crop' : 'Crop (R)'}
+            {activeTool === 'crop' ? 'Done Crop (Enter)' : 'Crop (R)'}
           </button>
 
           <div style={{ display: 'flex', gap: 3 }}>
@@ -1044,7 +1119,10 @@ export const DevelopViewport: React.FC = () => {
               <button
                 key={p.id}
                 className={`aspect-chip ${aspectPreset === p.id && activeTool === 'crop' ? 'active' : ''}`}
-                onClick={() => applyAspectPreset(p.id)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  applyAspectPreset(p.id);
+                }}
                 title={`Crop Aspect ${p.label}`}
               >
                 {p.label}

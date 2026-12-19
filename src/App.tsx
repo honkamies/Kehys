@@ -89,6 +89,14 @@ export const App: React.FC = () => {
 
       const key = e.key.toLowerCase();
 
+      // Prevent focused toolbar buttons from re-firing onClick when pressing Enter/Space
+      if (
+        (key === 'enter' || e.code === 'Space') &&
+        document.activeElement instanceof HTMLButtonElement
+      ) {
+        document.activeElement.blur();
+      }
+
       // Navigation arrows & Home/End
       if (key === 'arrowright') {
         e.preventDefault();
