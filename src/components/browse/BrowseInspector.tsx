@@ -23,7 +23,8 @@ export const BrowseInspector: React.FC = () => {
     setRatingForSelected,
     setFlagForSelected,
     setColorLabelForSelected,
-    patchRecipe,
+    userPresets,
+    applyPresetToSelected,
     setExportModalOpen,
   } = useAppStore();
 
@@ -136,14 +137,36 @@ export const BrowseInspector: React.FC = () => {
               <MetaRow label="Sidecar" value={item.hasSidecar ? '.kehys.json active' : 'Unedited original'} />
             </Accordion>
 
-            <Accordion title="Quick Presets" defaultOpen={false}>
+            <Accordion title={`Quick Presets${selectedPaths.length > 1 ? ` (Batch ×${selectedPaths.length})` : ''}`} defaultOpen={userPresets.length > 0}>
+              {userPresets.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+                  <div style={{ fontSize: 10, color: 'var(--accent)', fontWeight: 700, textTransform: 'uppercase' }}>
+                    Saved Presets
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                    {userPresets.map((p) => (
+                      <button
+                        key={p.id}
+                        className="btn"
+                        style={{ justifyContent: 'flex-start', fontSize: 10.5, overflow: 'hidden' }}
+                        onClick={() => applyPresetToSelected(p.patch, p.name, false)}
+                        title={`Apply "${p.name}" to ${selectedPaths.length} selected photo(s)`}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {p.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
                 {BUILTIN_PRESETS.slice(0, 8).map((p) => (
                   <button
                     key={p.id}
                     className="btn"
                     style={{ justifyContent: 'flex-start', fontSize: 10.5 }}
-                    onClick={() => patchRecipe(p.patch, true)}
+                    onClick={() => applyPresetToSelected(p.patch, p.name, true)}
                   >
                     {p.name}
                   </button>

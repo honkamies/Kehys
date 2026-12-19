@@ -835,3 +835,34 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   transform: translate(-50%, -50%);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
+
+/* Preset List Row */
+.preset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  color: var(--text-1);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.1s, border-color 0.1s;
+}
+.preset-row:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+.preset-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.35;
+  flex-shrink: 0;
+  transition: opacity 0.12s;
+}
+.preset-row:hover .preset-row-actions {
+  opacity: 1;
+}

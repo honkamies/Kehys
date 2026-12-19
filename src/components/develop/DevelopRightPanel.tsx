@@ -23,7 +23,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { generateAiMask, prepareAiDenoise } from '../../api/tauri';
-import { BUILTIN_PRESETS, type PresetDefinition } from '../../presets/builtinPresets';
 import { useAppStore } from '../../store/appStore';
 import {
   createDefaultRecipe,
@@ -34,6 +33,7 @@ import { Accordion } from '../ui/Accordion';
 import { SliderRow } from '../ui/SliderRow';
 import { ColorWheelControl } from './ColorWheelControl';
 import { HistogramPanel } from './HistogramPanel';
+import { PresetsPanel } from './PresetsPanel';
 import { ToneCurveEditor } from './ToneCurveEditor';
 
 const HSL_BANDS: { id: HslBand; label: string; color: string }[] = [
@@ -72,15 +72,6 @@ export const DevelopRightPanel: React.FC = () => {
   const [hslMode, setHslMode] = useState<'h' | 's' | 'l'>('s');
   const [busyAi, setBusyAi] = useState<string | null>(null);
   const [devFavorites, setDevFavorites] = useState<string[]>(loadDevFavorites);
-  const [customPresets, setCustomPresets] = useState<PresetDefinition[]>(() => {
-    try {
-      const raw = localStorage.getItem('luminary_custom_presets');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [newPresetName, setNewPresetName] = useState('');
 
   const {
     activePath,
@@ -205,20 +196,6 @@ export const DevelopRightPanel: React.FC = () => {
     } finally {
       setBusyAi(null);
     }
-  };
-
-  const handleSaveCustomPreset = () => {
-    const name = newPresetName.trim();
-    if (!name) return;
-    const { rating, flag, colorLabel, tags, crop, masks, ...look } = recipe;
-    const next: PresetDefinition[] = [
-      ...customPresets,
-      { id: `user_${Date.now()}`, name, category: 'Utility', patch: look },
-    ];
-    setCustomPresets(next);
-    localStorage.setItem('luminary_custom_presets', JSON.stringify(next));
-    setNewPresetName('');
-    setStatusMessage(`Saved custom preset "${name}".`);
   };
 
   // Unified renderer for every individual Develop control — usable both in its section and in ★ Favorites!
@@ -1506,77 +1483,7 @@ export const DevelopRightPanel: React.FC = () => {
         )}
 
         {/* PRESETS TAB */}
-        {dockTab === 'presets' && (
-          <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', gap: 5 }}>
-              <input
-                className="dark-input"
-                style={{ flex: 1 }}
-                placeholder="Save current look as preset…"
-                value={newPresetName}
-                onChange={(e) => setNewPresetName(e.target.value)}
-              />
-              <button className="btn btn-primary" onClick={handleSaveCustomPreset} disabled={!newPresetName.trim()}>
-                <Plus size={12} /> Save
-              </button>
-            </div>
-
-            {customPresets.length > 0 && (
-              <div>
-                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--accent)', marginBottom: 6, textTransform: 'uppercase' }}>
-                  My Presets
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {customPresets.map((p) => (
-                    <button
-                      key={p.id}
-                      className="btn"
-                      style={{ justifyContent: 'space-between' }}
-                      onClick={() => patchRecipe({ ...def, ...p.patch, rating: recipe.rating, flag: recipe.flag, colorLabel: recipe.colorLabel, crop: recipe.crop, masks: recipe.masks }, true)}
-                    >
-                      <span>{p.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div>
-              <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6, textTransform: 'uppercase' }}>
-                Studio Built-in Presets
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {BUILTIN_PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    className="btn"
-                    style={{ justifyContent: 'space-between' }}
-                    onClick={() => {
-                      const base = createDefaultRecipe();
-                      patchRecipe(
-                        {
-                          ...base,
-                          ...p.patch,
-                          rating: recipe.rating,
-                          flag: recipe.flag,
-                          colorLabel: recipe.colorLabel,
-                          tags: recipe.tags,
-                          crop: recipe.crop,
-                          masks: recipe.masks,
-                        },
-                        true
-                      );
-                      setStatusMessage(`Applied preset: ${p.name}`);
-                    }}
-                  >
-                    <span>{p.name}</span>
-                    <span style={{ fontSize: 10, color: 'var(--text-3)' }}>{p.category}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+        {dockTab === 'presets' && <PresetsPanel />}
       </div>
     </aside>
   );

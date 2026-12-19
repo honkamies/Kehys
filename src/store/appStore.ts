@@ -5,10 +5,12 @@ import {
   countFolderItems,
   getQuickRoots,
   listAiModels,
+  listUserPresets,
   loadRecipe,
   readPhotoExif,
   resetRecipe,
   saveRecipe,
+  saveUserPreset,
   scanFolder,
   startFolderThumbs,
 } from '../api/tauri';
@@ -24,6 +26,7 @@ import {
   type MaskLayer,
   type MediaItem,
   type ThumbBatchEvent,
+  type UserPreset,
 } from '../types/edit';
 
 export type AppModule = 'browse' | 'develop';
@@ -110,8 +113,9 @@ interface AppState {
   zoom: number;
   histogram: HistogramData | null;
 
-  // AI & Modals
+  // AI & Modals & Presets
   aiModels: AiModelInfo[];
+  userPresets: UserPreset[];
   aiModelsModalOpen: boolean;
   exportModalOpen: boolean;
   statusMessage: string;
@@ -127,6 +131,9 @@ interface AppState {
   selectPhoto: (path: string, multi?: boolean, range?: boolean) => Promise<void>;
   openInDevelop: (path: string) => Promise<void>;
   stepPhoto: (delta: number) => Promise<void>;
+  jumpPhotoEdge: (edge: 'first' | 'last') => Promise<void>;
+  applyPresetToSelected: (patch: Partial<EditRecipe>, label: string, resetBeforeApply?: boolean) => Promise<void>;
+  refreshUserPresets: () => Promise<void>;
 
   updateRecipe: (updater: (r: EditRecipe) => EditRecipe, pushHistory?: boolean) => void;
   patchRecipe: (patch: Partial<EditRecipe>, pushHistory?: boolean) => void;
@@ -229,6 +236,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   histogram: null,
 
   aiModels: [],
+  userPresets: [],
   aiModelsModalOpen: false,
   exportModalOpen: false,
   statusMessage: 'Ready — No catalog required. Browse any folder directly.',
@@ -272,8 +280,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     try {
-      const [roots, models] = await Promise.all([getQuickRoots(), listAiModels()]);
-      set({ quickRoots: roots, aiModels: models });
+      const [roots, models, diskPresets] = await Promise.all([
+        getQuickRoots(),
+        listAiModels(),
+        listUserPresets().catch(() => [] as UserPreset[]),
+      ]);
+      // Auto-migrate any legacy localStorage presets into real .kehys-preset.json files once
+      let finalPresets = diskPresets;
+      try {
+        const legacyRaw = localStorage.getItem('luminary_custom_presets');
+        if (legacyRaw) {
+          const legacyArr = JSON.parse(legacyRaw);
+          if (Array.isArray(legacyArr) && legacyArr.length > 0) {
+            for (const lp of legacyArr) {
+              if (lp && lp.id && lp.name && lp.patch && !diskPresets.some((d) => d.id === lp.id)) {
+                const saved = await saveUserPreset({
+                  id: lp.id,
+                  name: lp.name,
+                  group: lp.category || 'My Presets',
+                  createdAt: '',
+                  patch: lp.patch,
+                });
+                finalPresets = [...finalPresets, saved];
+              }
+            }
+            localStorage.removeItem('luminary_custom_presets');
+          }
+        }
+      } catch {
+        // ignore migration error
+      }
+      set({ quickRoots: roots, aiModels: models, userPresets: finalPresets });
 
       // Load photo counts asynchronously for quick roots + favorites (non-recursive)
       const countTargets = [
@@ -465,6 +502,80 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (next && next.path !== activePath) {
       await get().selectPhoto(next.path, false, false);
     }
+  },
+
+  jumpPhotoEdge: async (edge) => {
+    const { mediaItems, activePath } = get();
+    if (!mediaItems.length) return;
+    const target = edge === 'first' ? mediaItems[0] : mediaItems[mediaItems.length - 1];
+    if (target && target.path !== activePath) {
+      await get().selectPhoto(target.path, false, false);
+    }
+  },
+
+  refreshUserPresets: async () => {
+    try {
+      const list = await listUserPresets();
+      set({ userPresets: list });
+    } catch {
+      // ignore
+    }
+  },
+
+  applyPresetToSelected: async (patch, label, resetBeforeApply = false) => {
+    const { module, selectedPaths, activePath, recipe } = get();
+    const targets = module === 'develop' && activePath ? [activePath] : selectedPaths;
+    if (!targets.length) return;
+
+    const applyTo = (existing: EditRecipe): EditRecipe => {
+      const base = resetBeforeApply
+        ? {
+            ...createDefaultRecipe(),
+            rating: existing.rating,
+            flag: existing.flag,
+            colorLabel: existing.colorLabel,
+            tags: existing.tags,
+            crop: existing.crop,
+            masks: existing.masks,
+          }
+        : structuredClone(existing);
+      return {
+        ...base,
+        ...structuredClone(patch),
+        // Always keep per-photo organization unless explicitly overridden
+        rating: existing.rating,
+        flag: existing.flag,
+        colorLabel: existing.colorLabel,
+        tags: existing.tags,
+        masks: existing.masks,
+        crop: patch.crop ? structuredClone(patch.crop) : existing.crop,
+      };
+    };
+
+    if (targets.length === 1 && targets[0] === activePath) {
+      const next = applyTo(recipe);
+      get().updateRecipe(() => next, true);
+      set({ statusMessage: `Applied preset "${label}".` });
+      return;
+    }
+
+    for (const p of targets) {
+      const existing = p === activePath ? recipe : await loadRecipe(p);
+      const next = applyTo(existing);
+      await saveRecipe(p, next);
+      if (p === activePath) {
+        set((s) => ({
+          history: [...s.history.slice(-49), s.recipe],
+          recipe: next,
+        }));
+      }
+    }
+    set((s) => ({
+      mediaItems: s.mediaItems.map((m) =>
+        targets.includes(m.path) ? { ...m, hasSidecar: true } : m
+      ),
+      statusMessage: `Applied preset "${label}" to ${targets.length} photo(s).`,
+    }));
   },
 
   updateRecipe: (updater, pushHistory = false) => {

@@ -99,13 +99,14 @@ One-click downloads from public Hugging Face repositories with live MB/s progres
 
 | Key | Action | Key | Action |
 | :--- | :--- | :--- | :--- |
-| `G` | Switch to **Browse** | `1` – `5` | Set Star Rating |
-| `D` | Switch to **Develop** | `6` – `9` | Color Labels (Red / Yellow / Green / Blue) |
-| `\` | Toggle Before / After | `P` / `X` / `U` | Pick / Reject / Unflag |
-| `R` | Toggle Interactive **Crop** (`Enter` to apply) | `←` / `→` | Previous / Next Photo |
-| `O` | Toggle Ruby Mask Overlay | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
-| `J` | Toggle Highlight/Shadow Clipping | `Ctrl+Shift+C` / `V` | Copy / Paste Develop Settings |
-| `Ctrl+E` | Open Batch Export | `Double-Click Slider` | Reset slider to default |
+| `Esc` | Close modal → Exit tool → Fit zoom → Back to **Browse** | `←` `→` `↑` `↓` | Navigate grid (2D) & filmstrip |
+| `Enter` / `Space` | Open photo in **Develop** / Toggle `Fit ↔ 150%` zoom | `Home` / `End` | Jump to first / last photo |
+| `G` / `D` | Switch to **Browse** / **Develop** | `Z` / `+` / `-` / `0` | Zoom toggle / In / Out / Fit |
+| `R` / `H` | Interactive **Crop** / **Horizon Level Line** | `\` / `S` | Before-After / Split-Screen Curtain |
+| `O` / `J` | Ruby Mask Overlay / Highlight-Shadow Clipping | `[` / `]` | Decrease / Increase Mask Brush size |
+| `1` – `5` / `6` – `9` | Star Ratings / Color Labels | `P` / `X` / `U` | Pick / Reject / Unflag |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo | `Ctrl+Shift+C` / `V` | Copy / Paste Develop Settings |
+| `Ctrl+A` / `Ctrl+E` | Select All (Browse) / Open Batch Export | `Double-Click Slider` | Reset slider to default |
 
 ---
 

@@ -297,6 +297,14 @@ export interface ExportProgressEvent {
   error?: string;
 }
 
+export interface UserPreset {
+  id: string;
+  name: string;
+  group: string;
+  createdAt: string;
+  patch: Partial<EditRecipe>;
+}
+
 export function createDefaultLocalAdjustments(): LocalAdjustments {
   return {
     exposure: 0,

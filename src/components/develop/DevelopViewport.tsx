@@ -135,6 +135,13 @@ export const DevelopViewport: React.FC = () => {
     };
   }, []);
 
+  // Keep active filmstrip thumbnail centered/visible when stepping with arrow keys
+  useEffect(() => {
+    if (!activePath) return;
+    const el = document.querySelector(`[data-film-path="${CSS.escape(activePath)}"]`);
+    el?.scrollIntoView({ inline: 'nearest', behavior: 'smooth' });
+  }, [activePath]);
+
   // Load high-res Develop preview image whenever activePath changes
   useEffect(() => {
     if (!activePath || !engineRef.current) return;
@@ -1187,6 +1194,7 @@ export const DevelopViewport: React.FC = () => {
           return (
             <div
               key={m.path}
+              data-film-path={m.path}
               className={`film-item ${isAct ? 'active' : ''}`}
               onClick={() => selectPhoto(m.path)}
               title={m.name}

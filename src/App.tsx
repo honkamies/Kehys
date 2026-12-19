@@ -9,6 +9,13 @@ import { ExportModal } from './components/export/ExportModal';
 import { AiModelsModal } from './components/ai/AiModelsModal';
 import { useAppStore } from './store/appStore';
 
+function getBrowseGridColumns(): number {
+  const grid = document.querySelector('.photo-grid');
+  if (!grid) return 1;
+  const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+  return Math.max(1, cols);
+}
+
 export const App: React.FC = () => {
   const {
     module,
@@ -22,17 +29,40 @@ export const App: React.FC = () => {
     initApp();
   }, [initApp]);
 
-  // Global Lightroom-style keyboard shortcuts
+  // Global Lightroom-style keyboard navigation & shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        if (e.key === 'Escape') target.blur();
         return;
       }
 
       const s = useAppStore.getState();
 
-      // Ctrl shortcuts
+      // Escape: close modals -> exit active tool -> zoom out to Fit -> go back to Browse grid
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (s.exportModalOpen) {
+          s.setExportModalOpen(false);
+        } else if (s.aiModelsModalOpen) {
+          s.setAiModelsModalOpen(false);
+        } else if (s.module === 'develop') {
+          if (s.activeTool !== 'hand') {
+            s.setActiveTool('hand');
+          } else if (s.zoom > 0) {
+            s.setZoom(0);
+          } else {
+            s.setModule('browse');
+          }
+        }
+        return;
+      }
+
+      // Skip other shortcuts while modal dialogs are open
+      if (s.exportModalOpen || s.aiModelsModalOpen) return;
+
+      // Ctrl / Cmd shortcuts
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase();
         if (k === 'z' && !e.shiftKey) {
@@ -50,29 +80,82 @@ export const App: React.FC = () => {
         } else if (k === 'v' && e.shiftKey) {
           e.preventDefault();
           s.pasteSettingsToSelected();
+        } else if (k === 'a' && s.module === 'browse' && s.mediaItems.length > 0) {
+          e.preventDefault();
+          useAppStore.setState({ selectedPaths: s.mediaItems.map((m) => m.path) });
         }
         return;
       }
 
       const key = e.key.toLowerCase();
-      if (key === 'g') {
+
+      // Navigation arrows & Home/End
+      if (key === 'arrowright') {
+        e.preventDefault();
+        s.stepPhoto(1);
+      } else if (key === 'arrowleft') {
+        e.preventDefault();
+        s.stepPhoto(-1);
+      } else if (key === 'arrowdown') {
+        e.preventDefault();
+        s.stepPhoto(s.module === 'browse' ? getBrowseGridColumns() : 1);
+      } else if (key === 'arrowup') {
+        e.preventDefault();
+        s.stepPhoto(s.module === 'browse' ? -getBrowseGridColumns() : -1);
+      } else if (key === 'home') {
+        e.preventDefault();
+        s.jumpPhotoEdge('first');
+      } else if (key === 'end') {
+        e.preventDefault();
+        s.jumpPhotoEdge('last');
+      } else if (key === 'enter') {
+        if (s.module === 'browse' && s.activePath) {
+          e.preventDefault();
+          s.openInDevelop(s.activePath);
+        } else if (s.module === 'develop' && s.activeTool === 'crop') {
+          e.preventDefault();
+          s.setActiveTool('hand');
+        }
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        if (s.module === 'browse' && s.activePath) {
+          s.openInDevelop(s.activePath);
+        } else if (s.module === 'develop') {
+          s.setZoom(s.zoom > 0 ? 0 : 1.5);
+        }
+      } else if (key === 'g') {
         s.setModule('browse');
-      } else if (key === 'd' && s.activePath) {
+      } else if ((key === 'd' || key === 'e') && s.activePath) {
         s.setModule('develop');
+      } else if (key === 'z' && s.module === 'develop') {
+        s.setZoom(s.zoom > 0 ? 0 : 1.5);
+      } else if ((key === '+' || key === '=') && s.module === 'develop') {
+        s.setZoom(s.zoom === 0 ? 1.5 : Math.min(4, +(s.zoom + 0.5).toFixed(1)));
+      } else if (key === '-' && s.module === 'develop') {
+        const next = s.zoom - 0.5;
+        s.setZoom(next < 1.1 ? 0 : +next.toFixed(1));
+      } else if (key === '0') {
+        if (s.module === 'develop') {
+          s.setZoom(0);
+        } else {
+          s.setRatingForSelected(0);
+        }
       } else if (key === '\\') {
         s.setBeforeAfterMode(s.beforeAfterMode === 'toggle' ? 'off' : 'toggle');
+      } else if (key === 's' && s.module === 'develop') {
+        s.setBeforeAfterMode(s.beforeAfterMode === 'split' ? 'off' : 'split');
       } else if (key === 'j') {
         s.setShowClipping(!s.showClipping);
       } else if (key === 'o') {
         s.setShowMaskOverlay(!s.showMaskOverlay);
       } else if (key === 'r' && s.module === 'develop') {
         s.setActiveTool(s.activeTool === 'crop' ? 'hand' : 'crop');
-      } else if (key === 'escape' || (key === 'enter' && s.activeTool === 'crop')) {
-        s.setActiveTool('hand');
-      } else if (key === 'arrowright') {
-        s.stepPhoto(1);
-      } else if (key === 'arrowleft') {
-        s.stepPhoto(-1);
+      } else if (key === 'h' && s.module === 'develop') {
+        s.setActiveTool(s.activeTool === 'horizon' ? 'hand' : 'horizon');
+      } else if (key === '[' && (s.activeTool === 'mask_brush' || s.activeTool === 'mask_erase')) {
+        s.setBrushParams({ radius: Math.max(0.01, s.brushRadius - 0.015) });
+      } else if (key === ']' && (s.activeTool === 'mask_brush' || s.activeTool === 'mask_erase')) {
+        s.setBrushParams({ radius: Math.min(0.25, s.brushRadius + 0.015) });
       } else if (key >= '1' && key <= '5') {
         s.setRatingForSelected(parseInt(key, 10));
       } else if (key === '6') {
@@ -120,7 +203,7 @@ export const App: React.FC = () => {
         <span>
           {activePath ? activePath.split(/[\\/]/).pop() : 'No photo selected'}
           {selectedPaths.length > 1 ? ` (+${selectedPaths.length - 1} more)` : ''}
-          {'  •  '}Keys: G Browse | D Develop | \ Before/After | O Mask | J Clipping | 1–5 Stars | Ctrl+E Export
+          {'  •  '}Esc Back/Fit | Arrows Move | Enter/Space Open/Zoom | R Crop | H Horizon | \ Before | 1–5 Stars | Ctrl+E Export
         </span>
       </footer>
 

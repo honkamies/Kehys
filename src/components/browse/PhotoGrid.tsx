@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Cpu, Flag, Search, SlidersHorizontal, Star, XCircle } from 'lucide-react';
 import { buildMediaUrl } from '../../api/tauri';
 import { useAppStore } from '../../store/appStore';
@@ -21,6 +21,7 @@ export const PhotoGrid: React.FC = () => {
     currentFolder,
     thumbProgress,
     selectedPaths,
+    activePath,
     thumbSize,
     searchQuery,
     minRating,
@@ -60,6 +61,13 @@ export const PhotoGrid: React.FC = () => {
     thumbProgress.total > 0
       ? Math.min(100, Math.round((thumbProgress.completed / thumbProgress.total) * 100))
       : 0;
+
+  // Keep active photo scrolled into view when navigating with arrow keys
+  useEffect(() => {
+    if (!activePath) return;
+    const el = document.querySelector(`[data-photo-path="${CSS.escape(activePath)}"]`);
+    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [activePath]);
 
   return (
     <main className="browse-center">
@@ -227,6 +235,7 @@ export const PhotoGrid: React.FC = () => {
             return (
               <div
                 key={item.path}
+                data-photo-path={item.path}
                 className={`photo-card ${isSel ? 'selected' : ''}`}
                 style={{ opacity: item.flag === 'reject' ? 0.48 : 1 }}
                 onClick={(e) => selectPhoto(item.path, e.ctrlKey || e.metaKey, e.shiftKey)}

@@ -5,6 +5,7 @@ pub mod fs_browser;
 pub mod media;
 pub mod models;
 pub mod pipeline;
+pub mod presets;
 pub mod recipe;
 pub mod sidecar;
 pub mod thumb_worker;
@@ -20,6 +21,10 @@ use crate::media::{get_develop_preview_jpeg, get_thumbnail_jpeg, read_exif_summa
 use crate::models::{
     cancel_model_download, check_model_updates, delete_model, download_model, model_registry,
     models_root_dir, AiModelInfo,
+};
+use crate::presets::{
+    delete_user_preset, export_user_preset, import_user_preset, list_user_presets,
+    presets_root_dir, save_user_preset, UserPreset,
 };
 use crate::recipe::{EditRecipe, SamPoint};
 use crate::sidecar::{delete_sidecar, load_mask_png, load_recipe, save_recipe};
@@ -103,6 +108,36 @@ fn cmd_load_recipe(path: String) -> EditRecipe {
 #[tauri::command]
 fn cmd_save_recipe(path: String, recipe: EditRecipe) -> Result<(), String> {
     save_recipe(Path::new(&path), &recipe)
+}
+
+#[tauri::command]
+fn cmd_list_user_presets() -> Vec<UserPreset> {
+    list_user_presets()
+}
+
+#[tauri::command]
+fn cmd_save_user_preset(preset: UserPreset) -> Result<UserPreset, String> {
+    save_user_preset(preset)
+}
+
+#[tauri::command]
+fn cmd_delete_user_preset(id: String) -> Result<(), String> {
+    delete_user_preset(&id)
+}
+
+#[tauri::command]
+fn cmd_export_user_preset(id: String, dest_path: String) -> Result<(), String> {
+    export_user_preset(&id, Path::new(&dest_path))
+}
+
+#[tauri::command]
+fn cmd_import_user_preset(src_path: String) -> Result<UserPreset, String> {
+    import_user_preset(Path::new(&src_path))
+}
+
+#[tauri::command]
+fn cmd_get_presets_dir() -> String {
+    presets_root_dir().to_string_lossy().to_string()
 }
 
 #[tauri::command]
@@ -370,6 +405,12 @@ pub fn run() {
             cmd_load_recipe,
             cmd_save_recipe,
             cmd_reset_recipe,
+            cmd_list_user_presets,
+            cmd_save_user_preset,
+            cmd_delete_user_preset,
+            cmd_export_user_preset,
+            cmd_import_user_preset,
+            cmd_get_presets_dir,
             cmd_list_ai_models,
             cmd_download_ai_model,
             cmd_cancel_ai_model_download,

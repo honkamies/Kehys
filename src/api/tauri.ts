@@ -6,6 +6,7 @@ import {
   type ExportConfig,
   type FolderNode,
   type MediaItem,
+  type UserPreset,
 } from '../types/edit';
 
 export function isTauriEnv(): boolean {
@@ -282,6 +283,35 @@ export async function saveRecipe(path: string, recipe: EditRecipe): Promise<void
 export async function resetRecipe(path: string): Promise<EditRecipe> {
   if (isDemoMode()) return createDefaultRecipe();
   return invoke<EditRecipe>('cmd_reset_recipe', { path });
+}
+
+export async function listUserPresets(): Promise<UserPreset[]> {
+  if (isDemoMode()) return [];
+  return invoke<UserPreset[]>('cmd_list_user_presets');
+}
+
+export async function saveUserPreset(preset: UserPreset): Promise<UserPreset> {
+  if (isDemoMode()) return preset;
+  return invoke<UserPreset>('cmd_save_user_preset', { preset });
+}
+
+export async function deleteUserPreset(id: string): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_delete_user_preset', { id });
+}
+
+export async function exportUserPreset(id: string, destPath: string): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_export_user_preset', { id, destPath });
+}
+
+export async function importUserPreset(srcPath: string): Promise<UserPreset> {
+  return invoke<UserPreset>('cmd_import_user_preset', { srcPath });
+}
+
+export async function getPresetsDir(): Promise<string> {
+  if (isDemoMode()) return '%LOCALAPPDATA%\\KehysRAW\\presets';
+  return invoke<string>('cmd_get_presets_dir');
 }
 
 export async function listAiModels(): Promise<AiModelInfo[]> {
