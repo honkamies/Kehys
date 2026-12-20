@@ -530,6 +530,22 @@ export async function openExternalUrl(url: string): Promise<void> {
   return invoke<void>('cmd_open_external_url', { url });
 }
 
+export async function exportXmpSidecar(path: string): Promise<string> {
+  return invoke<string>('cmd_export_xmp', { path });
+}
+
+export async function importXmpSidecar(path: string): Promise<EditRecipe> {
+  return invoke<EditRecipe>('cmd_import_xmp', { path });
+}
+
+export async function batchRenamePhotos(
+  paths: string[],
+  template: string,
+  startSeq = 1
+): Promise<[string, string][]> {
+  return invoke<[string, string][]>('cmd_batch_rename', { paths, template, startSeq });
+}
+
 export async function getSystemCapabilities(): Promise<Record<string, string>> {
   if (isDemoMode()) {
     return {

@@ -62,6 +62,8 @@ export const DevelopViewport: React.FC = () => {
     showMaskOverlay,
     setShowMaskOverlay,
     showClipping,
+    softProof,
+    setSoftProof,
     beforeAfterMode,
     setBeforeAfterMode,
     splitPos,
@@ -325,6 +327,7 @@ export const DevelopViewport: React.FC = () => {
       activeMaskId,
       showMaskOverlay,
       showClipping,
+      softProof,
       beforeAfterMode,
       splitPos,
       bypassCrop: activeTool === 'crop',
@@ -474,6 +477,7 @@ export const DevelopViewport: React.FC = () => {
     activeMaskId,
     showMaskOverlay,
     showClipping,
+    softProof,
     beforeAfterMode,
     splitPos,
     activeTool,
@@ -1121,6 +1125,13 @@ export const DevelopViewport: React.FC = () => {
           >
             <Eye size={13} />
             Mask Overlay
+          </button>
+          <button
+            className={`btn ${softProof ? 'btn-primary' : ''}`}
+            onClick={() => setSoftProof(!softProof)}
+            title="Toggle Soft Proofing (matte paper white/black point & gamut simulation)"
+          >
+            Soft Proof
           </button>
         </div>
 

@@ -191,6 +191,15 @@ pub struct MaskLayer {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub state: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HealSpot {
     pub id: String,
     pub dst_x: f32,
@@ -389,10 +398,19 @@ pub struct EditRecipe {
 
     #[serde(default)]
     pub crop: CropTransform,
+    // Optical Lens Corrections
+    #[serde(default)]
+    pub lens_distortion: f32, // -100..100 (barrel / pincushion)
+    #[serde(default)]
+    pub ca_red_cyan: f32, // -100..100 (lateral chromatic aberration R/C)
+    #[serde(default)]
+    pub ca_blue_yellow: f32, // -100..100 (lateral chromatic aberration B/Y)
     #[serde(default)]
     pub masks: Vec<MaskLayer>,
     #[serde(default)]
     pub heal_spots: Vec<HealSpot>,
+    #[serde(default)]
+    pub snapshots: Vec<Snapshot>,
 }
 
 impl Default for EditRecipe {
@@ -447,8 +465,12 @@ impl Default for EditRecipe {
             grain_size: 25.0,
             grain_roughness: 50.0,
             crop: CropTransform::default(),
+            lens_distortion: 0.0,
+            ca_red_cyan: 0.0,
+            ca_blue_yellow: 0.0,
             masks: Vec::new(),
             heal_spots: Vec::new(),
+            snapshots: Vec::new(),
         }
     }
 }

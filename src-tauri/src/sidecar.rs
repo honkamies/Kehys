@@ -207,6 +207,224 @@ pub fn load_mask_png(photo_path: &Path, mask_id: &str) -> Option<image::GrayImag
     image::open(&path).ok().map(|i| i.to_luma8())
 }
 
+/// Exports Lightroom / Adobe Camera Raw compatible XMP sidecar (`<photo>.xmp`).
+pub fn export_xmp_sidecar(photo_path: &Path) -> Result<String, String> {
+    let (real_path, _) = split_virtual_path(photo_path);
+    let rec = load_recipe(photo_path);
+    let xmp_path = real_path.with_extension("xmp");
+    let label = match rec.color_label {
+        crate::recipe::ColorLabel::Red => "Red",
+        crate::recipe::ColorLabel::Yellow => "Yellow",
+        crate::recipe::ColorLabel::Green => "Green",
+        crate::recipe::ColorLabel::Blue => "Blue",
+        crate::recipe::ColorLabel::Purple => "Purple",
+        crate::recipe::ColorLabel::None => "",
+    };
+    let subjects_xml = if rec.tags.is_empty() {
+        String::new()
+    } else {
+        let items: String = rec
+            .tags
+            .iter()
+            .map(|t| format!("     <rdf:li>{}</rdf:li>\n", t.replace('&', "&amp;").replace('<', "&lt;")))
+            .collect();
+        format!("   <dc:subject>\n    <rdf:Bag>\n{}    </rdf:Bag>\n   </dc:subject>\n", items)
+    };
+    let xml = format!(
+        r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmp:Rating="{rating}"
+    xmp:Label="{label}"
+    crs:Exposure2012="{exp:+.2}"
+    crs:Contrast2012="{con:.0}"
+    crs:Highlights2012="{hi:.0}"
+    crs:Shadows2012="{sh:.0}"
+    crs:Whites2012="{wh:.0}"
+    crs:Blacks2012="{bl:.0}"
+    crs:Texture="{tex:.0}"
+    crs:Clarity2012="{cl:.0}"
+    crs:Dehaze="{dh:.0}"
+    crs:Vibrance="{vib:.0}"
+    crs:Saturation="{sat:.0}"
+    crs:Temperature="{temp:.0}"
+    crs:Tint="{tint:+.0}"
+    crs:ConvertToGrayscale="{bw}">
+{subjects}  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>
+"#,
+        rating = rec.rating,
+        label = label,
+        exp = rec.exposure,
+        con = rec.contrast,
+        hi = rec.highlights,
+        sh = rec.shadows,
+        wh = rec.whites,
+        bl = rec.blacks,
+        tex = rec.texture,
+        cl = rec.clarity,
+        dh = rec.dehaze,
+        vib = rec.vibrance,
+        sat = rec.saturation,
+        temp = 5500.0 + rec.temperature * 35.0,
+        tint = rec.tint,
+        bw = if rec.bw_enabled { "True" } else { "False" },
+        subjects = subjects_xml,
+    );
+    fs::write(&xmp_path, xml).map_err(|e| format!("Failed writing XMP sidecar: {}", e))?;
+    Ok(xmp_path.to_string_lossy().to_string())
+}
+
+fn parse_xmp_attr(xml: &str, key: &str) -> Option<String> {
+    let needle = format!("{}=\"", key);
+    let start = xml.find(&needle)? + needle.len();
+    let end = xml[start..].find('"')?;
+    Some(xml[start..start + end].to_string())
+}
+
+/// Imports basic Lightroom / ACR `crs:*` adjustments and rating/label from `<photo>.xmp` into `.kehys.json`.
+pub fn import_xmp_sidecar(photo_path: &Path) -> Result<EditRecipe, String> {
+    let (real_path, _) = split_virtual_path(photo_path);
+    let xmp_path = real_path.with_extension("xmp");
+    if !xmp_path.is_file() {
+        return Err("No matching .xmp sidecar found next to this photo.".to_string());
+    }
+    let xml = fs::read_to_string(&xmp_path).map_err(|e| format!("Cannot read XMP: {}", e))?;
+    let mut rec = load_recipe(photo_path);
+    if let Some(v) = parse_xmp_attr(&xml, "xmp:Rating").and_then(|s| s.parse::<u8>().ok()) {
+        rec.rating = v.min(5);
+    }
+    if let Some(lbl) = parse_xmp_attr(&xml, "xmp:Label") {
+        rec.color_label = match lbl.to_ascii_lowercase().as_str() {
+            "red" => crate::recipe::ColorLabel::Red,
+            "yellow" => crate::recipe::ColorLabel::Yellow,
+            "green" => crate::recipe::ColorLabel::Green,
+            "blue" => crate::recipe::ColorLabel::Blue,
+            "purple" => crate::recipe::ColorLabel::Purple,
+            _ => crate::recipe::ColorLabel::None,
+        };
+    }
+    let parse_f = |k: &str| parse_xmp_attr(&xml, k).and_then(|s| s.parse::<f32>().ok());
+    if let Some(v) = parse_f("crs:Exposure2012") { rec.exposure = v.clamp(-5.0, 5.0); }
+    if let Some(v) = parse_f("crs:Contrast2012") { rec.contrast = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Highlights2012") { rec.highlights = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Shadows2012") { rec.shadows = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Whites2012") { rec.whites = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Blacks2012") { rec.blacks = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Texture") { rec.texture = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Clarity2012") { rec.clarity = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Dehaze") { rec.dehaze = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Vibrance") { rec.vibrance = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Saturation") { rec.saturation = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_f("crs:Temperature") {
+        rec.temperature = ((v - 5500.0) / 35.0).clamp(-100.0, 100.0);
+    }
+    if let Some(v) = parse_f("crs:Tint") { rec.tint = v.clamp(-100.0, 100.0); }
+    if let Some(v) = parse_xmp_attr(&xml, "crs:ConvertToGrayscale") {
+        rec.bw_enabled = v.eq_ignore_ascii_case("true");
+    }
+    save_recipe(photo_path, &rec)?;
+    Ok(rec)
+}
+
+/// Safely batch-renames photos along with their `.kehys.json` master sidecars,
+/// virtual copy sidecars (`.vc_<N>.kehys.json`), and `.kehys-masks/` PNGs.
+pub fn batch_rename_photos(
+    paths: &[String],
+    template: &str,
+    start_seq: usize,
+) -> Result<Vec<(String, String)>, String> {
+    let tmpl = if template.trim().is_empty() {
+        "{orig}_{seq}"
+    } else {
+        template.trim()
+    };
+    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let mut results = Vec::new();
+
+    for (idx, p_str) in paths.iter().enumerate() {
+        let src = PathBuf::from(p_str);
+        if split_virtual_path(&src).1.is_some() || !src.is_file() {
+            continue;
+        }
+        let parent = src.parent().unwrap_or_else(|| Path::new("."));
+        let orig_stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("photo");
+        let orig_name = src.file_name().and_then(|s| s.to_str()).unwrap_or("photo");
+        let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let seq = format!("{:04}", start_seq + idx);
+
+        let raw_stem = tmpl
+            .replace("{orig}", orig_stem)
+            .replace("{seq}", &seq)
+            .replace("{date}", &date);
+        let safe_stem: String = raw_stem
+            .chars()
+            .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+            .collect();
+        let safe_stem = safe_stem.trim().to_string();
+        if safe_stem.is_empty() || safe_stem.contains("..") {
+            return Err("Invalid rename template output.".to_string());
+        }
+        let new_file_name = if ext.is_empty() {
+            safe_stem.clone()
+        } else {
+            format!("{}.{}", safe_stem, ext)
+        };
+        let dst = parent.join(&new_file_name);
+        if dst == src {
+            results.push((p_str.clone(), dst.to_string_lossy().to_string()));
+            continue;
+        }
+        if dst.exists() {
+            return Err(format!("Target already exists: {}", new_file_name));
+        }
+
+        fs::rename(&src, &dst).map_err(|e| format!("Failed renaming {:?}: {}", src, e))?;
+
+        // Rename master sidecar if present
+        let old_sc = sidecar_path_for(&src);
+        let new_sc = sidecar_path_for(&dst);
+        if old_sc.is_file() {
+            let _ = fs::rename(&old_sc, &new_sc);
+        }
+
+        // Rename any virtual copy sidecars & matching .kehys-masks/ PNGs
+        if let Ok(entries) = fs::read_dir(parent) {
+            for ent in entries.flatten() {
+                let fn_str = ent.file_name().to_string_lossy().to_string();
+                if let Some((base, vc_id)) = parse_virtual_sidecar_filename(&fn_str) {
+                    if base == orig_name {
+                        let new_vc = parent.join(format!("{}.vc_{}.kehys.json", new_file_name, vc_id));
+                        let _ = fs::rename(ent.path(), new_vc);
+                    }
+                }
+            }
+        }
+        let mask_dir = parent.join(".kehys-masks");
+        if mask_dir.is_dir() {
+            let prefix = format!("{}.", orig_name);
+            if let Ok(entries) = fs::read_dir(&mask_dir) {
+                for ent in entries.flatten() {
+                    let fn_str = ent.file_name().to_string_lossy().to_string();
+                    if let Some(rest) = fn_str.strip_prefix(&prefix) {
+                        let _ = fs::rename(ent.path(), mask_dir.join(format!("{}.{}", new_file_name, rest)));
+                    }
+                }
+            }
+        }
+
+        results.push((p_str.clone(), dst.to_string_lossy().to_string()));
+    }
+
+    Ok(results)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

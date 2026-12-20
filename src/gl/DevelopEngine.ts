@@ -42,6 +42,9 @@ uniform int u_flipH;
 uniform int u_flipV;
 uniform vec2 u_perspective;
 uniform float u_aspect;
+uniform float u_lensDistortion;
+uniform float u_caRedCyan;
+uniform float u_caBlueYellow;
 
 // Classic / Spot Healing (up to 32 non-destructive patches in source image coordinates)
 uniform int u_healCount;
@@ -132,11 +135,26 @@ vec2 transformUV(vec2 uv) {
   else if (u_rotate90 == 180) f = vec2(1.0 - s.x, 1.0 - s.y);
   else if (u_rotate90 == 270) f = vec2(1.0 - s.y, s.x);
 
+  // Radial lens distortion correction (barrel / pincushion)
+  if (abs(u_lensDistortion) > 0.0001) {
+    vec2 d = f - 0.5;
+    float r2 = dot(d, d);
+    f = 0.5 + d * (1.0 + u_lensDistortion * r2);
+  }
+
   return f;
 }
 
 vec3 sampleSource(vec2 uv) {
-  vec3 c = texture(u_image, uv).rgb;
+  vec3 c;
+  if (abs(u_caRedCyan) > 0.00001 || abs(u_caBlueYellow) > 0.00001) {
+    vec2 d = uv - 0.5;
+    vec2 ruv = clamp(0.5 + d * (1.0 + u_caRedCyan), 0.0, 1.0);
+    vec2 buv = clamp(0.5 + d * (1.0 + u_caBlueYellow), 0.0, 1.0);
+    c = vec3(texture(u_image, ruv).r, texture(u_image, uv).g, texture(u_image, buv).b);
+  } else {
+    c = texture(u_image, uv).rgb;
+  }
   if (u_hasAiDenoise == 1 && u_aiDenoiseStrength > 0.005) {
     vec3 dn = texture(u_aiDenoise, uv).rgb;
     c = mix(c, dn, u_aiDenoiseStrength);
@@ -321,6 +339,9 @@ uniform int u_flipH;
 uniform int u_flipV;
 uniform vec2 u_perspective;
 uniform float u_aspect;
+uniform float u_lensDistortion;
+uniform float u_caRedCyan;
+uniform float u_caBlueYellow;
 
 // Optional parametric luminosity range
 uniform int u_hasLumRange;
@@ -478,6 +499,7 @@ uniform float u_sharpenMasking;
 uniform int u_beforeAfterMode; // 0=off, 1=toggle(before), 2=split
 uniform float u_splitPos;
 uniform int u_showClipping;
+uniform int u_softProof; // 0=off, 1=matte paper gamut simulation
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -560,6 +582,19 @@ void main() {
   }
 
   col = clamp(col, 0.0, 1.0);
+
+  // Soft Proofing (Matte Paper White & Black Point Gamut Simulation)
+  if (u_softProof == 1) {
+    float maxCh = max(max(col.r, col.g), col.b);
+    float minCh = min(min(col.r, col.g), col.b);
+    float sat = maxCh - minCh;
+    // Highlight out-of-gamut oversaturated tones softly & simulate matte paper D-max/paper-white
+    col = col * 0.89 + vec3(0.045, 0.044, 0.041);
+    col = mix(col, vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), 0.08);
+    if (sat > 0.88 && maxCh > 0.82) {
+      col = mix(col, vec3(0.2, 0.85, 0.95), 0.25);
+    }
+  }
 
   // Clipping Warning Overlay (J key)
   if (u_showClipping == 1) {
@@ -933,6 +968,7 @@ export class DevelopEngine {
       activeMaskId: string | null;
       showMaskOverlay: boolean;
       showClipping: boolean;
+      softProof?: boolean;
       beforeAfterMode: BeforeAfterMode;
       splitPos: number;
       bypassCrop?: boolean;
@@ -1019,6 +1055,9 @@ export class DevelopEngine {
         (recipe.crop.perspectiveH / 100) * 0.25
       );
       gl.uniform1f(this.getBaseLoc('u_aspect'), rw / Math.max(1, rh));
+      gl.uniform1f(this.getBaseLoc('u_lensDistortion'), (recipe.lensDistortion / 100) * 0.28);
+      gl.uniform1f(this.getBaseLoc('u_caRedCyan'), (recipe.caRedCyan / 100) * 0.004);
+      gl.uniform1f(this.getBaseLoc('u_caBlueYellow'), (recipe.caBlueYellow / 100) * 0.004);
 
       // Upload up to 32 Spot Healing patches in source coordinates
       const spots = recipe.healSpots ?? [];
@@ -1246,6 +1285,10 @@ export class DevelopEngine {
       gl.uniform1i(
         this.getFinishLoc('u_showClipping'),
         !ignoreModes && opts.showClipping ? 1 : 0
+      );
+      gl.uniform1i(
+        this.getFinishLoc('u_softProof'),
+        !ignoreModes && opts.softProof ? 1 : 0
       );
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

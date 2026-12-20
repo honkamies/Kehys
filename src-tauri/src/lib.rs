@@ -476,6 +476,21 @@ fn cmd_open_logs_folder() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn cmd_export_xmp(path: String) -> Result<String, String> {
+    crate::sidecar::export_xmp_sidecar(Path::new(&path))
+}
+
+#[tauri::command]
+fn cmd_import_xmp(path: String) -> Result<EditRecipe, String> {
+    crate::sidecar::import_xmp_sidecar(Path::new(&path))
+}
+
+#[tauri::command]
+fn cmd_batch_rename(paths: Vec<String>, template: String, start_seq: usize) -> Result<Vec<(String, String)>, String> {
+    crate::sidecar::batch_rename_photos(&paths, &template, start_seq)
+}
+
+#[tauri::command]
 fn cmd_get_system_capabilities() -> HashMap<String, String> {
     let mut map = HashMap::new();
     let backend = get_ai_backend();
@@ -721,6 +736,9 @@ pub fn run() {
             cmd_check_app_update,
             cmd_download_and_launch_installer,
             cmd_open_external_url,
+            cmd_export_xmp,
+            cmd_import_xmp,
+            cmd_batch_rename,
             cmd_get_system_capabilities,
         ])
         .run(tauri::generate_context!())

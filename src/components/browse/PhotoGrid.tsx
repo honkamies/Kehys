@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo } from 'react';
-import { CopyPlus, Cpu, Flag, Search, SlidersHorizontal, Star, XCircle } from 'lucide-react';
-import { buildMediaUrl } from '../../api/tauri';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Columns2, CopyPlus, Cpu, FileEdit, Flag, Search, SlidersHorizontal, Star, X, XCircle } from 'lucide-react';
+import { batchRenamePhotos, buildMediaUrl } from '../../api/tauri';
 import { useAppStore } from '../../store/appStore';
 import type { ColorLabel, MediaItem } from '../../types/edit';
 
@@ -37,13 +37,33 @@ export const PhotoGrid: React.FC = () => {
     thumbVersions,
     setThumbSize,
     setFilter,
+    refreshFolder,
+    setRatingForSelected,
+    setFlagForSelected,
+    setStatusMessage,
   } = useAppStore();
+
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameTmpl, setRenameTmpl] = useState('{orig}_{seq}');
+  const [renameStart, setRenameStart] = useState(1);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = mediaItems.filter((item) => {
-      if (q && !item.name.toLowerCase().includes(q) && !item.exif.camera.toLowerCase().includes(q)) {
-        return false;
+      if (q) {
+        const hay = [
+          item.name,
+          item.exif.camera,
+          item.exif.lens,
+          item.exif.iso,
+          item.exif.aperture,
+          item.exif.focalLength,
+          item.copyName ?? '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
       }
       if (minRating > 0 && item.rating < minRating) return false;
       if (flagFilter !== 'all' && item.flag !== flagFilter) return false;
@@ -80,8 +100,8 @@ export const PhotoGrid: React.FC = () => {
           <Search size={12} style={{ position: 'absolute', left: 7, color: 'var(--text-3)' }} />
           <input
             className="dark-input"
-            style={{ paddingLeft: 24, width: 170 }}
-            placeholder="Filter filename / camera…"
+            style={{ paddingLeft: 24, width: 190 }}
+            placeholder="Search name, camera, lens, ISO…"
             value={searchQuery}
             onChange={(e) => setFilter({ searchQuery: e.target.value })}
           />
@@ -154,6 +174,27 @@ export const PhotoGrid: React.FC = () => {
 
         <div style={{ flex: 1 }} />
 
+        {selectedPaths.length >= 2 && (
+          <button
+            className={`btn ${compareOpen ? 'btn-primary' : ''}`}
+            style={{ padding: '3px 8px' }}
+            onClick={() => setCompareOpen(!compareOpen)}
+            title="Side-by-side Compare / Survey View for selected photos"
+          >
+            <Columns2 size={12} /> Compare ({selectedPaths.length})
+          </button>
+        )}
+        {selectedPaths.length >= 1 && (
+          <button
+            className="btn"
+            style={{ padding: '3px 8px' }}
+            onClick={() => setRenameOpen(true)}
+            title="Batch rename selected photos (preserves .kehys.json sidecars & virtual copies)"
+          >
+            <FileEdit size={12} /> Rename
+          </button>
+        )}
+
         <span style={{ color: 'var(--text-3)', fontSize: 11 }}>
           {filtered.length} / {mediaItems.length}
         </span>
@@ -169,6 +210,182 @@ export const PhotoGrid: React.FC = () => {
           title="Thumbnail Size"
         />
       </div>
+
+      {/* Side-by-Side Compare / Survey Modal Overlay */}
+      {compareOpen && selectedPaths.length >= 2 && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 120,
+            background: 'rgba(10,10,10,0.95)',
+            display: 'flex',
+            flexDirection: 'column',
+            padding: 16,
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontWeight: 700, color: 'var(--text-1)', fontSize: 13 }}>
+              Compare / Survey View — {selectedPaths.length} Photos
+            </span>
+            <button className="btn" onClick={() => setCompareOpen(false)}>
+              <X size={13} /> Close Compare
+            </button>
+          </div>
+          <div
+            style={{
+              flex: 1,
+              display: 'grid',
+              gap: 12,
+              gridTemplateColumns:
+                selectedPaths.length <= 2
+                  ? '1fr 1fr'
+                  : selectedPaths.length <= 4
+                    ? '1fr 1fr'
+                    : 'repeat(3, 1fr)',
+              overflow: 'auto',
+            }}
+          >
+            {selectedPaths.map((p) => {
+              const it = mediaItems.find((m) => m.path === p);
+              if (!it) return null;
+              return (
+                <div
+                  key={p}
+                  style={{
+                    background: '#161616',
+                    border: '1px solid var(--border)',
+                    borderRadius: 6,
+                    padding: 8,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <img
+                    src={liveThumbs[p] || buildMediaUrl('preview', { path: p, size: 1280 })}
+                    alt={it.name}
+                    style={{ width: '100%', flex: 1, minHeight: 160, objectFit: 'contain', background: '#0e0e0e', borderRadius: 4 }}
+                    onDoubleClick={() => {
+                      setCompareOpen(false);
+                      openInDevelop(p);
+                    }}
+                  />
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.name}</span>
+                    <span style={{ color: 'var(--text-3)' }}>
+                      {[it.exif.shutterSpeed, it.exif.aperture, it.exif.iso].filter(Boolean).join(' • ')}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                    <button
+                      className={`btn ${it.flag === 'pick' ? 'btn-primary' : ''}`}
+                      style={{ padding: '2px 7px', fontSize: 10 }}
+                      onClick={() => {
+                        selectPhoto(p);
+                        setTimeout(() => setFlagForSelected('pick'), 20);
+                      }}
+                    >
+                      <Flag size={10} /> Pick
+                    </button>
+                    <button
+                      className={`btn ${it.flag === 'reject' ? 'btn-active' : ''}`}
+                      style={{ padding: '2px 7px', fontSize: 10 }}
+                      onClick={() => {
+                        selectPhoto(p);
+                        setTimeout(() => setFlagForSelected('reject'), 20);
+                      }}
+                    >
+                      <XCircle size={10} /> Reject
+                    </button>
+                    <button
+                      className="btn btn-ghost"
+                      style={{ padding: '2px 6px', fontSize: 10, marginLeft: 'auto' }}
+                      onClick={() => {
+                        selectPhoto(p);
+                        setTimeout(() => setRatingForSelected(5), 20);
+                      }}
+                    >
+                      5★
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Batch Rename Modal */}
+      {renameOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 120,
+            background: 'rgba(0,0,0,0.68)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+          onClick={() => setRenameOpen(false)}
+        >
+          <div
+            style={{
+              width: 390,
+              background: '#1c1c1c',
+              border: '1px solid var(--border)',
+              borderRadius: 8,
+              padding: 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ fontWeight: 700, fontSize: 13 }}>Batch Rename ({selectedPaths.length} selected)</div>
+            <div style={{ fontSize: 11, color: 'var(--text-2)' }}>
+              Tokens: <code>{'{orig}'}</code>, <code>{'{seq}'}</code>, <code>{'{date}'}</code>. Sidecars & virtual copies follow automatically.
+            </div>
+            <input
+              className="dark-input"
+              value={renameTmpl}
+              onChange={(e) => setRenameTmpl(e.target.value)}
+              placeholder="{orig}_{seq}"
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}>
+              <span>Start Seq:</span>
+              <input
+                type="number"
+                min={1}
+                className="dark-input"
+                style={{ width: 80 }}
+                value={renameStart}
+                onChange={(e) => setRenameStart(Math.max(1, Number(e.target.value) || 1))}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 4 }}>
+              <button className="btn" onClick={() => setRenameOpen(false)}>Cancel</button>
+              <button
+                className="btn btn-primary"
+                onClick={async () => {
+                  try {
+                    const res = await batchRenamePhotos(selectedPaths, renameTmpl, renameStart);
+                    setRenameOpen(false);
+                    setStatusMessage(`Renamed ${res.length} photo(s) and updated sidecars.`);
+                    await refreshFolder();
+                  } catch (err) {
+                    setStatusMessage(`Batch rename failed: ${String(err)}`);
+                  }
+                }}
+              >
+                Rename Files
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Live Batched Multi-Core Thumbnail Progress Bar */}
       {thumbProgress.active && thumbProgress.total > 0 && (

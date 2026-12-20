@@ -248,6 +248,9 @@ fn separable_blur_rgb(w: usize, h: usize, src: &[f32], radius: usize) -> Vec<f32
 /// Apply geometric transform (rotate90, flip, straighten, perspective keystone, and crop) to RGB f32 image.
 fn apply_geometry(w: usize, h: usize, src: &[f32], recipe: &EditRecipe) -> (usize, usize, Vec<f32>) {
     let crop = &recipe.crop;
+    let lens_k = recipe.lens_distortion / 100.0 * 0.28;
+    let ca_rc = recipe.ca_red_cyan / 100.0 * 0.004;
+    let ca_by = recipe.ca_blue_yellow / 100.0 * 0.004;
     let is_identity = crop.x.abs() < 1e-4
         && crop.y.abs() < 1e-4
         && (crop.w - 1.0).abs() < 1e-4
@@ -257,7 +260,10 @@ fn apply_geometry(w: usize, h: usize, src: &[f32], recipe: &EditRecipe) -> (usiz
         && !crop.flip_h
         && !crop.flip_v
         && crop.perspective_v.abs() < 1e-2
-        && crop.perspective_h.abs() < 1e-2;
+        && crop.perspective_h.abs() < 1e-2
+        && lens_k.abs() < 1e-5
+        && ca_rc.abs() < 1e-6
+        && ca_by.abs() < 1e-6;
 
     if is_identity {
         return (w, h, src.to_vec());
@@ -310,31 +316,48 @@ fn apply_geometry(w: usize, h: usize, src: &[f32], recipe: &EditRecipe) -> (usiz
             }
 
             // Map back through 90-degree rotation
-            let (fu, fv) = match rot {
+            let (base_u, base_v) = match rot {
                 90 => (sv, 1.0 - su),
                 180 => (1.0 - su, 1.0 - sv),
                 270 => (1.0 - sv, su),
                 _ => (su, sv),
             };
 
-            // Bilinear sample from src
-            let fx = (fu * (w as f32 - 1.0)).clamp(0.0, (w - 1) as f32);
-            let fy = (fv * (h as f32 - 1.0)).clamp(0.0, (h - 1) as f32);
-            let x0 = fx.floor() as usize;
-            let y0 = fy.floor() as usize;
-            let x1 = (x0 + 1).min(w - 1);
-            let y1 = (y0 + 1).min(h - 1);
-            let tx = fx - x0 as f32;
-            let ty = fy - y0 as f32;
+            // Radial lens barrel/pincushion distortion correction
+            let du = base_u - 0.5;
+            let dv = base_v - 0.5;
+            let r2 = du * du + dv * dv;
+            let dist_scale = 1.0 + lens_k * r2;
+            let fu = 0.5 + du * dist_scale;
+            let fv = 0.5 + dv * dist_scale;
 
-            for c in 0..3 {
+            let sample_ch = |u: f32, v: f32, c: usize| -> f32 {
+                let fx = (u * (w as f32 - 1.0)).clamp(0.0, (w - 1) as f32);
+                let fy = (v * (h as f32 - 1.0)).clamp(0.0, (h - 1) as f32);
+                let x0 = fx.floor() as usize;
+                let y0 = fy.floor() as usize;
+                let x1 = (x0 + 1).min(w - 1);
+                let y1 = (y0 + 1).min(h - 1);
+                let tx = fx - x0 as f32;
+                let ty = fy - y0 as f32;
                 let c00 = src[(y0 * w + x0) * 3 + c];
                 let c10 = src[(y0 * w + x1) * 3 + c];
                 let c01 = src[(y1 * w + x0) * 3 + c];
                 let c11 = src[(y1 * w + x1) * 3 + c];
                 let top = c00 * (1.0 - tx) + c10 * tx;
                 let bot = c01 * (1.0 - tx) + c11 * tx;
-                row[ox * 3 + c] = top * (1.0 - ty) + bot * ty;
+                top * (1.0 - ty) + bot * ty
+            };
+
+            // Lateral chromatic aberration correction (radial R & B shift relative to G)
+            if ca_rc.abs() > 1e-6 || ca_by.abs() > 1e-6 {
+                row[ox * 3] = sample_ch(0.5 + (fu - 0.5) * (1.0 + ca_rc), 0.5 + (fv - 0.5) * (1.0 + ca_rc), 0);
+                row[ox * 3 + 1] = sample_ch(fu, fv, 1);
+                row[ox * 3 + 2] = sample_ch(0.5 + (fu - 0.5) * (1.0 + ca_by), 0.5 + (fv - 0.5) * (1.0 + ca_by), 2);
+            } else {
+                for c in 0..3 {
+                    row[ox * 3 + c] = sample_ch(fu, fv, c);
+                }
             }
         }
     });
@@ -734,6 +757,9 @@ pub fn recipe_has_visual_edits(r: &EditRecipe) -> bool {
         || r.crop.flip_v
         || f(r.crop.perspective_v)
         || f(r.crop.perspective_h)
+        || f(r.lens_distortion)
+        || f(r.ca_red_cyan)
+        || f(r.ca_blue_yellow)
     {
         return true;
     }
@@ -1290,6 +1316,7 @@ mod tests {
                 watermark_position: "bottom_right".to_string(),
                 watermark_opacity: 70.0,
                 watermark_size: 14,
+                watermark_logo_path: String::new(),
             };
             let exported = export_single_photo(&photo_path, &cfg, 1).unwrap().unwrap();
             assert!(exported.is_file(), "Exported file missing for {}", fmt);

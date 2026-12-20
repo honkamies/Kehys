@@ -103,8 +103,15 @@ export const DevelopRightPanel: React.FC = () => {
     developSidebarOpen,
     setDevelopSidebarOpen,
     clearHealSpots,
+    history,
+    undo,
+    addSnapshot,
+    applySnapshot,
+    deleteSnapshot,
     setStatusMessage,
   } = useAppStore();
+
+  const [snapshotDraft, setSnapshotDraft] = useState('');
 
   const snapshot = () => commitHistoryPoint(structuredClone(recipe));
   const def = createDefaultRecipe();
@@ -1202,6 +1209,22 @@ export const DevelopRightPanel: React.FC = () => {
                 'grainAmount',
                 'grainSize',
               ].map((id) => renderControl(id))}
+              <SliderRow
+                label="Vignette Roundness"
+                value={recipe.vignetteRoundness}
+                min={-100}
+                max={100}
+                onStartDrag={snapshot}
+                onChange={(v) => patchRecipe({ vignetteRoundness: v })}
+              />
+              <SliderRow
+                label="Grain Roughness"
+                value={recipe.grainRoughness}
+                min={0}
+                max={100}
+                onStartDrag={snapshot}
+                onChange={(v) => patchRecipe({ grainRoughness: v })}
+              />
             </Accordion>
 
             {/* CROP & TRANSFORM */}
@@ -1256,6 +1279,128 @@ export const DevelopRightPanel: React.FC = () => {
                 </button>
               </div>
               {['straighten', 'cropZoom', 'perspectiveV', 'perspectiveH'].map((id) => renderControl(id))}
+            </Accordion>
+
+            {/* OPTICS & LENS CORRECTIONS */}
+            <Accordion
+              title="Optics & Lens Corrections"
+              defaultOpen={false}
+              modified={
+                (recipe.lensDistortion ?? 0) !== 0 ||
+                (recipe.caRedCyan ?? 0) !== 0 ||
+                (recipe.caBlueYellow ?? 0) !== 0
+              }
+              onReset={() => {
+                snapshot();
+                patchRecipe({ lensDistortion: 0, caRedCyan: 0, caBlueYellow: 0 });
+              }}
+            >
+              <SliderRow
+                label="Lens Distortion"
+                value={recipe.lensDistortion ?? 0}
+                min={-100}
+                max={100}
+                onStartDrag={snapshot}
+                onChange={(v) => patchRecipe({ lensDistortion: v })}
+              />
+              <SliderRow
+                label="CA Red / Cyan"
+                value={recipe.caRedCyan ?? 0}
+                min={-100}
+                max={100}
+                onStartDrag={snapshot}
+                onChange={(v) => patchRecipe({ caRedCyan: v })}
+              />
+              <SliderRow
+                label="CA Blue / Yellow"
+                value={recipe.caBlueYellow ?? 0}
+                min={-100}
+                max={100}
+                onStartDrag={snapshot}
+                onChange={(v) => patchRecipe({ caBlueYellow: v })}
+              />
+            </Accordion>
+
+            {/* SNAPSHOTS & HISTORY STACK */}
+            <Accordion
+              title={`Snapshots & History (${(recipe.snapshots?.length ?? 0)})`}
+              defaultOpen={false}
+            >
+              <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
+                <input
+                  className="dark-input"
+                  style={{ flex: 1, fontSize: 10.5 }}
+                  placeholder="Snapshot name (e.g. Warm Print)"
+                  value={snapshotDraft}
+                  onChange={(e) => setSnapshotDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      addSnapshot(snapshotDraft);
+                      setSnapshotDraft('');
+                    }
+                  }}
+                />
+                <button
+                  className="btn btn-primary"
+                  style={{ padding: '2px 7px', fontSize: 10.5 }}
+                  onClick={() => {
+                    addSnapshot(snapshotDraft);
+                    setSnapshotDraft('');
+                  }}
+                >
+                  <Plus size={11} /> Save
+                </button>
+              </div>
+              {(recipe.snapshots?.length ?? 0) > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginBottom: 8 }}>
+                  {recipe.snapshots.map((sn) => (
+                    <div
+                      key={sn.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '4px 6px',
+                        borderRadius: 4,
+                        background: '#1e1e1e',
+                        border: '1px solid var(--border-subtle)',
+                        fontSize: 10.5,
+                      }}
+                    >
+                      <button
+                        className="btn btn-ghost"
+                        style={{ padding: 0, textAlign: 'left', flex: 1, justifyContent: 'flex-start' }}
+                        onClick={() => applySnapshot(sn.id)}
+                        title={`Restore snapshot saved ${sn.createdAt}`}
+                      >
+                        {sn.name}
+                      </button>
+                      <button
+                        className="btn btn-ghost"
+                        style={{ padding: 2, color: 'var(--danger)' }}
+                        onClick={() => deleteSnapshot(sn.id)}
+                        title="Delete snapshot"
+                      >
+                        <Trash2 size={10} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase' }}>
+                Session Undo Stack ({history.length})
+              </div>
+              {history.length === 0 ? (
+                <div style={{ fontSize: 10.5, color: 'var(--text-3)' }}>No changes yet.</div>
+              ) : (
+                <button
+                  className="btn"
+                  style={{ width: '100%', justifyContent: 'center', fontSize: 10.5 }}
+                  onClick={() => undo()}
+                >
+                  Step Back (Ctrl+Z) — {history.length} step{history.length === 1 ? '' : 's'}
+                </button>
+              )}
             </Accordion>
           </>
         )}

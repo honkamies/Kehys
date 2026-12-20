@@ -120,6 +120,13 @@ export interface MaskLayer {
   adjustments: LocalAdjustments;
 }
 
+export interface Snapshot {
+  id: string;
+  name: string;
+  createdAt: string;
+  state: Partial<EditRecipe>;
+}
+
 export interface HealSpot {
   id: string;
   dstX: number; // normalized 0..1 (source image coordinates)
@@ -211,8 +218,16 @@ export interface EditRecipe {
   // Crop & Geometry
   crop: CropTransform;
 
+  // Optical Lens Corrections
+  lensDistortion: number;  // -100..100 (barrel / pincushion)
+  caRedCyan: number;       // -100..100 (lateral chromatic aberration R/C)
+  caBlueYellow: number;    // -100..100 (lateral chromatic aberration B/Y)
+
   // Spot Healing / Dust Removal (source image coordinates)
   healSpots: HealSpot[];
+
+  // Named Snapshots (stored inside .kehys.json sidecar)
+  snapshots: Snapshot[];
 
   // Local Adjustment Mask Layers
   masks: MaskLayer[];
@@ -291,6 +306,7 @@ export interface ExportConfig {
   watermarkPosition: 'bottom_right' | 'bottom_left' | 'top_right' | 'top_left' | 'center';
   watermarkOpacity: number; // 0..100
   watermarkSize: number;    // 12..96
+  watermarkLogoPath?: string;
 }
 
 export interface ExportPreset {
@@ -435,7 +451,11 @@ export function createDefaultRecipe(): EditRecipe {
       perspectiveV: 0,
       perspectiveH: 0,
     },
+    lensDistortion: 0,
+    caRedCyan: 0,
+    caBlueYellow: 0,
     healSpots: [],
+    snapshots: [],
     masks: [],
   };
 }

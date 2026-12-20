@@ -22,6 +22,7 @@ pub struct AppUpdateInfo {
     pub installer_name: Option<String>,
     pub installer_url: Option<String>,
     pub installer_size: u64,
+    pub installer_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,6 +41,8 @@ struct GhAsset {
     name: String,
     browser_download_url: String,
     size: u64,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -151,6 +154,10 @@ pub async fn check_app_update() -> Result<AppUpdateInfo, String> {
         installer_name: chosen.map(|a| a.name.clone()),
         installer_url: chosen.map(|a| a.browser_download_url.clone()),
         installer_size: chosen.map(|a| a.size).unwrap_or(0),
+        installer_sha256: chosen
+            .and_then(|a| a.digest.as_deref())
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .map(|h| h.to_ascii_lowercase()),
     })
 }
 
@@ -254,15 +261,19 @@ pub async fn download_and_launch_installer(
         return Err(err);
     }
 
+    let expected_sha256 = info.installer_sha256.clone();
+
     let total = resp.content_length().unwrap_or(0);
     let mut out = fs::File::create(&tmp).map_err(|e| format!("Cannot create file: {}", e))?;
     let mut stream = resp.bytes_stream();
     let mut downloaded: u64 = 0;
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
     let started = Instant::now();
     let mut last_emit = Instant::now() - Duration::from_secs(1);
 
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| format!("Download interrupted: {}", e))?;
+        sha2::Digest::update(&mut hasher, &bytes);
         out.write_all(&bytes)
             .map_err(|e| format!("Disk write failed: {}", e))?;
         downloaded += bytes.len() as u64;
@@ -297,6 +308,17 @@ pub async fn download_and_launch_installer(
     }
     fs::rename(&tmp, &dest).map_err(|e| format!("Failed finalizing installer: {}", e))?;
     verify_installer_magic(&dest)?;
+    let actual_sha256 = hex::encode(sha2::Digest::finalize(hasher));
+    if let Some(expected) = expected_sha256 {
+        if !expected.is_empty() && actual_sha256 != expected {
+            let _ = fs::remove_file(&dest);
+            return Err(format!(
+                "Installer SHA-256 mismatch (expected {}, got {}). Download rejected for safety.",
+                expected, actual_sha256
+            ));
+        }
+        log_info(&format!("Installer SHA-256 verified: {}", actual_sha256));
+    }
 
     let _ = app.emit(
         "app-update-download",

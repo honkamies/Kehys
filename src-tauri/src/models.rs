@@ -162,6 +162,8 @@ pub struct AiModelInfo {
 pub struct InstalledFileMeta {
     pub etag: String,
     pub size_bytes: u64,
+    #[serde(default)]
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -657,6 +659,7 @@ pub async fn download_model(app: AppHandle, model_id: String) -> Result<(), Stri
             .map_err(|e| format!("Cannot create temp file {:?}: {}", tmp, e))?;
         let mut stream = resp.bytes_stream();
         let mut downloaded: u64 = 0;
+        let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
         let started = Instant::now();
         let mut last_emit = Instant::now() - Duration::from_secs(1);
 
@@ -702,6 +705,7 @@ pub async fn download_model(app: AppHandle, model_id: String) -> Result<(), Stri
                 err
             })?;
 
+            sha2::Digest::update(&mut hasher, &bytes);
             out.write_all(&bytes)
                 .map_err(|e| format!("Disk write failed: {}", e))?;
             downloaded += bytes.len() as u64;
@@ -740,11 +744,13 @@ pub async fn download_model(app: AppHandle, model_id: String) -> Result<(), Stri
         }
         fs::rename(&tmp, &dest).map_err(|e| format!("Failed finalizing model file: {}", e))?;
 
+        let sha256 = hex::encode(sha2::Digest::finalize(hasher));
         manifest.files.insert(
             file_spec.name.clone(),
             InstalledFileMeta {
                 etag,
                 size_bytes: downloaded,
+                sha256,
             },
         );
     }

@@ -468,6 +468,7 @@ mod tests {
                     watermark_position: "bottom_right".to_string(),
                     watermark_opacity: 60.0,
                     watermark_size: 28,
+                    watermark_logo_path: String::new(),
                 },
             };
             let saved = save_export_preset(ep).unwrap();

@@ -34,6 +34,8 @@ pub struct ExportConfig {
     pub watermark_position: String,
     pub watermark_opacity: f32,
     pub watermark_size: u32,
+    #[serde(default)]
+    pub watermark_logo_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,7 +246,60 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
     }
 }
 
+fn draw_watermark_logo_rgb8(img: &mut RgbImage, cfg: &ExportConfig) {
+    let lp = cfg.watermark_logo_path.trim();
+    if lp.is_empty() {
+        return;
+    }
+    let Ok(logo_dyn) = image::open(lp) else {
+        return;
+    };
+    let (w, h) = img.dimensions();
+    let target_w = ((w.min(h) as f32) * (cfg.watermark_size.clamp(8, 200) as f32 / 140.0))
+        .round()
+        .clamp(24.0, (w / 2).max(24) as f32) as u32;
+    let logo_rgba = logo_dyn
+        .resize(target_w, target_w, FilterType::Lanczos3)
+        .to_rgba8();
+    let (lw, lh) = logo_rgba.dimensions();
+    let margin = (w.min(h) / 36).max(16);
+    let (x0, y0) = match cfg.watermark_position.as_str() {
+        "top_left" => (margin, margin),
+        "top_right" => (w.saturating_sub(lw + margin), margin),
+        "bottom_left" => (margin, h.saturating_sub(lh + margin)),
+        "center" => (w.saturating_sub(lw) / 2, h.saturating_sub(lh) / 2),
+        _ => (w.saturating_sub(lw + margin), h.saturating_sub(lh + margin)),
+    };
+    let opacity = (cfg.watermark_opacity / 100.0).clamp(0.05, 1.0);
+    for ly in 0..lh {
+        let dy = y0 + ly;
+        if dy >= h {
+            continue;
+        }
+        for lx in 0..lw {
+            let dx = x0 + lx;
+            if dx >= w {
+                continue;
+            }
+            let sp = logo_rgba.get_pixel(lx, ly);
+            let a = (sp[3] as f32 / 255.0) * opacity;
+            if a <= 0.005 {
+                continue;
+            }
+            let dp = img.get_pixel_mut(dx, dy);
+            *dp = Rgb([
+                (dp[0] as f32 * (1.0 - a) + sp[0] as f32 * a) as u8,
+                (dp[1] as f32 * (1.0 - a) + sp[1] as f32 * a) as u8,
+                (dp[2] as f32 * (1.0 - a) + sp[2] as f32 * a) as u8,
+            ]);
+        }
+    }
+}
+
 fn draw_watermark_rgb8(img: &mut RgbImage, cfg: &ExportConfig) {
+    if !cfg.watermark_logo_path.trim().is_empty() {
+        draw_watermark_logo_rgb8(img, cfg);
+    }
     let text = cfg.watermark_text.trim();
     if text.is_empty() {
         return;

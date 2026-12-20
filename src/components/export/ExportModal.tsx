@@ -615,6 +615,37 @@ export const ExportModal: React.FC = () => {
                   />
                 </Field>
               </div>
+              <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center' }}>
+                <input
+                  className="dark-input"
+                  style={{ flex: 1, fontSize: 11 }}
+                  placeholder="Optional PNG/JPEG logo watermark path…"
+                  value={cfg.watermarkLogoPath ?? ''}
+                  onChange={(e) => setCfg({ ...cfg, watermarkLogoPath: e.target.value })}
+                />
+                <button
+                  className="btn"
+                  style={{ padding: '4px 8px', fontSize: 10.5 }}
+                  onClick={async () => {
+                    const picked = await open({
+                      multiple: false,
+                      filters: [{ name: 'Logo Image', extensions: ['png', 'webp', 'jpg', 'jpeg'] }],
+                    });
+                    if (typeof picked === 'string') setCfg({ ...cfg, watermarkLogoPath: picked });
+                  }}
+                >
+                  Choose Logo
+                </button>
+                {cfg.watermarkLogoPath && (
+                  <button
+                    className="btn btn-ghost"
+                    style={{ padding: '4px 6px', fontSize: 10.5, color: 'var(--danger)' }}
+                    onClick={() => setCfg({ ...cfg, watermarkLogoPath: '' })}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </Section>
 
             {/* Live Progress Bar */}

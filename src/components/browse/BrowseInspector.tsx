@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CopyPlus, Download, Flag, Pencil, Sliders, Star, Trash2, XCircle } from 'lucide-react';
+import { Check, CopyPlus, Download, FileCode2, Flag, Pencil, Sliders, Star, Trash2, Upload, XCircle } from 'lucide-react';
+import { exportXmpSidecar, importXmpSidecar } from '../../api/tauri';
 import { BUILTIN_PRESETS } from '../../presets/builtinPresets';
 import { useAppStore } from '../../store/appStore';
 import type { ColorLabel } from '../../types/edit';
@@ -29,16 +30,23 @@ export const BrowseInspector: React.FC = () => {
     userPresets,
     applyPresetToSelected,
     setExportModalOpen,
+    updateRecipe,
+    setStatusMessage,
   } = useAppStore();
 
   const item = mediaItems.find((m) => m.path === activePath) ?? null;
   const [vcNameInput, setVcNameInput] = useState('');
   const [editingVcName, setEditingVcName] = useState(false);
+  const [tagsDraft, setTagsDraft] = useState('');
 
   useEffect(() => {
     setVcNameInput(item?.copyName || '');
     setEditingVcName(false);
   }, [item?.path, item?.copyName]);
+
+  useEffect(() => {
+    setTagsDraft((recipe.tags ?? []).join(', '));
+  }, [item?.path, recipe.tags]);
 
   return (
     <aside className="side-panel right">
@@ -225,6 +233,58 @@ export const BrowseInspector: React.FC = () => {
               <MetaRow label="Focal Length" value={item.exif.focalLength || '—'} />
               <MetaRow label="Captured" value={item.exif.dateTaken || '—'} />
               <MetaRow label="Sidecar" value={item.hasSidecar ? '.kehys.json active' : 'Unedited original'} />
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                <span style={{ fontSize: 10.5, color: 'var(--text-2)' }}>Keywords / Tags (comma-separated)</span>
+                <input
+                  className="dark-input"
+                  style={{ fontSize: 11 }}
+                  value={tagsDraft}
+                  placeholder="landscape, finland, sunset…"
+                  onChange={(e) => setTagsDraft(e.target.value)}
+                  onBlur={() => {
+                    const tags = tagsDraft
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    updateRecipe((r) => ({ ...r, tags }), false);
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 5, marginTop: 6 }}>
+                <button
+                  className="btn"
+                  style={{ flex: 1, justifyContent: 'center', fontSize: 10, padding: '3px 6px' }}
+                  onClick={async () => {
+                    try {
+                      const xp = await exportXmpSidecar(item.path);
+                      setStatusMessage(`Exported XMP sidecar: ${xp}`);
+                    } catch (err) {
+                      setStatusMessage(`XMP export failed: ${String(err)}`);
+                    }
+                  }}
+                  title="Write Lightroom / Adobe Camera Raw compatible .xmp sidecar"
+                >
+                  <FileCode2 size={11} /> Export XMP
+                </button>
+                <button
+                  className="btn"
+                  style={{ flex: 1, justifyContent: 'center', fontSize: 10, padding: '3px 6px' }}
+                  onClick={async () => {
+                    try {
+                      const next = await importXmpSidecar(item.path);
+                      updateRecipe(() => next, true);
+                      setStatusMessage('Imported settings from .xmp sidecar.');
+                    } catch (err) {
+                      setStatusMessage(`XMP import failed: ${String(err)}`);
+                    }
+                  }}
+                  title="Import basic adjustments & rating from matching .xmp sidecar"
+                >
+                  <Upload size={11} /> Import XMP
+                </button>
+              </div>
             </Accordion>
 
             <Accordion title={`Quick Presets${selectedPaths.length > 1 ? ` (Batch ×${selectedPaths.length})` : ''}`} defaultOpen={userPresets.length > 0}>

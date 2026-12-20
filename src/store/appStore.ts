@@ -184,6 +184,7 @@ interface AppState {
   brushFlow: number;
   showMaskOverlay: boolean;
   showClipping: boolean;
+  softProof: boolean;
   beforeAfterMode: BeforeAfterMode;
   splitPos: number;
   zoom: number;
@@ -273,6 +274,10 @@ interface AppState {
   setBrushParams: (p: { radius?: number; feather?: number; flow?: number }) => void;
   setShowMaskOverlay: (v: boolean) => void;
   setShowClipping: (v: boolean) => void;
+  setSoftProof: (v: boolean) => void;
+  addSnapshot: (name: string) => void;
+  applySnapshot: (id: string) => void;
+  deleteSnapshot: (id: string) => void;
   setBeforeAfterMode: (m: BeforeAfterMode) => void;
   setSplitPos: (p: number) => void;
   setZoom: (z: number) => void;
@@ -358,6 +363,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   brushFlow: 0.85,
   showMaskOverlay: false,
   showClipping: false,
+  softProof: false,
   beforeAfterMode: 'off',
   splitPos: 0.5,
   zoom: 0,
@@ -1321,6 +1327,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   setShowMaskOverlay: (v) => set({ showMaskOverlay: v }),
   setShowClipping: (v) => set({ showClipping: v }),
+  setSoftProof: (v) => set({ softProof: v }),
+  addSnapshot: (name) => {
+    const clean = name.trim() || `Snapshot ${(get().recipe.snapshots?.length ?? 0) + 1}`;
+    const snap = structuredClone(get().recipe);
+    const { snapshots: _ignore, ...stateOnly } = snap;
+    get().updateRecipe((r) => {
+      if (!r.snapshots) r.snapshots = [];
+      r.snapshots.unshift({
+        id: `snap_${Date.now().toString(36)}`,
+        name: clean,
+        createdAt: new Date().toLocaleString(),
+        state: stateOnly,
+      });
+      return r;
+    }, false);
+    set({ statusMessage: `Saved snapshot "${clean}".` });
+  },
+  applySnapshot: (id) => {
+    const found = (get().recipe.snapshots ?? []).find((s) => s.id === id);
+    if (!found) return;
+    get().updateRecipe((r) => ({
+      ...r,
+      ...structuredClone(found.state),
+      snapshots: r.snapshots,
+    }), true);
+    set({ statusMessage: `Restored snapshot "${found.name}".` });
+  },
+  deleteSnapshot: (id) => {
+    get().updateRecipe((r) => ({
+      ...r,
+      snapshots: (r.snapshots ?? []).filter((s) => s.id !== id),
+    }), false);
+  },
   setBeforeAfterMode: (m) => set({ beforeAfterMode: m }),
   setSplitPos: (p) => set({ splitPos: Math.min(0.98, Math.max(0.02, p)) }),
   setZoom: (z) => set({ zoom: z }),
