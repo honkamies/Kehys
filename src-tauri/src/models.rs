@@ -1,3 +1,4 @@
+use crate::logger::{log_info, log_warn, set_last_op};
 use futures_util::StreamExt;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -6,11 +7,79 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 static DOWNLOAD_CANCEL: Lazy<Arc<AtomicBool>> = Lazy::new(|| Arc::new(AtomicBool::new(false)));
+/// Serializes ONNX Runtime session creation & inference to prevent concurrent DirectML/GPU races.
+static ONNX_INFERENCE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+pub fn lock_onnx_inference() -> MutexGuard<'static, ()> {
+    ONNX_INFERENCE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSettings {
+    /// "auto" (GPU DirectML/CoreML with CPU fallback) or "cpu" (Safe CPU-only mode)
+    pub ai_backend: String,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            ai_backend: "auto".to_string(),
+        }
+    }
+}
+
+fn settings_path() -> PathBuf {
+    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("KehysRAW").join("settings.json")
+}
+
+pub fn load_ai_settings() -> AiSettings {
+    let p = settings_path();
+    fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_ai_settings(settings: &AiSettings) -> Result<(), String> {
+    let p = settings_path();
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    fs::write(&p, json).map_err(|e| e.to_string())?;
+    log_info(&format!("AI settings saved: backend={}", settings.ai_backend));
+    Ok(())
+}
+
+pub fn get_ai_backend() -> String {
+    let b = load_ai_settings().ai_backend;
+    if b == "cpu" {
+        "cpu".to_string()
+    } else {
+        "auto".to_string()
+    }
+}
+
+pub fn set_ai_backend(mode: &str) -> Result<String, String> {
+    let normalized = if mode.eq_ignore_ascii_case("cpu") {
+        "cpu".to_string()
+    } else {
+        "auto".to_string()
+    };
+    save_ai_settings(&AiSettings {
+        ai_backend: normalized.clone(),
+    })?;
+    Ok(normalized)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -243,32 +312,158 @@ pub fn delete_model(model_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Cross-platform ONNX Runtime session builder:
-/// - Windows: DirectML (DirectX 12 GPU) with automatic CPU fallback
-/// - macOS: CoreML (Apple Neural Engine / Metal GPU) with automatic CPU fallback
-/// - Linux: CPU execution provider
 #[cfg(feature = "ai-onnx")]
-pub fn build_ort_session(model_path: &std::path::Path) -> Result<ort::session::Session, String> {
-    let builder = ort::session::Session::builder()
-        .map_err(|e| format!("ONNX session builder error: {}", e))?;
+pub fn build_ort_cpu_session(model_path: &std::path::Path) -> Result<ort::session::Session, String> {
+    let t0 = Instant::now();
+    let threads = std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(2, 16))
+        .unwrap_or(4);
+    set_last_op(&format!(
+        "ONNX load (CPU {}t): {}",
+        threads,
+        model_path.file_name().and_then(|s| s.to_str()).unwrap_or("model")
+    ));
+    let session = ort::session::Session::builder()
+        .map_err(|e| format!("ONNX CPU session builder error: {}", e))?
+        .with_intra_threads(threads)
+        .map_err(|e| format!("ONNX CPU thread config error: {}", e))?
+        .commit_from_file(model_path)
+        .map_err(|e| format!("Failed loading ONNX model {:?} on CPU: {}", model_path, e))?;
+    log_info(&format!(
+        "Loaded ONNX model {:?} on CPU ({} threads) in {:.2}s",
+        model_path.file_name().unwrap_or_default(),
+        threads,
+        t0.elapsed().as_secs_f32()
+    ));
+    Ok(session)
+}
+
+/// Cross-platform ONNX Runtime session builder with mandatory GPU stability settings:
+/// - Applies fixed `dim_overrides` before GPU EP registration (required by DirectML to avoid
+///   0xc0000005 crashes on dynamic symbolic shapes such as SCUNet's batch/height/width).
+/// - Disables memory pattern & parallel execution for DirectML per Microsoft ONNX Runtime docs.
+/// - Respects the user's `aiBackend` preference ("auto" vs "cpu") and automatically falls back
+///   to multi-threaded CPU if GPU initialization fails.
+#[cfg(feature = "ai-onnx")]
+pub fn build_ort_session_with_dims(
+    model_path: &std::path::Path,
+    dim_overrides: &[(&str, i64)],
+    allow_gpu: bool,
+) -> Result<(ort::session::Session, &'static str), String> {
+    let mode = get_ai_backend();
+    if mode == "cpu" || !allow_gpu {
+        let sess = build_ort_cpu_session(model_path)?;
+        return Ok((sess, "CPU"));
+    }
+
+    let t0 = Instant::now();
+    let model_name = model_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("model");
 
     #[cfg(target_os = "windows")]
-    let builder = builder
-        .with_execution_providers([
-            ort::execution_providers::DirectMLExecutionProvider::default().build(),
-        ])
-        .map_err(|e| format!("DirectML EP config error: {}", e))?;
+    {
+        set_last_op(&format!("ONNX load (DirectML): {}", model_name));
+        let try_dml = (|| -> Result<ort::session::Session, String> {
+            let mut builder = ort::session::Session::builder()
+                .map_err(|e| format!("ONNX session builder error: {}", e))?
+                .with_memory_pattern(false)
+                .map_err(|e| format!("DirectML memory_pattern(false) error: {}", e))?
+                .with_parallel_execution(false)
+                .map_err(|e| format!("DirectML parallel_execution(false) error: {}", e))?;
+
+            for &(sym, val) in dim_overrides {
+                builder = builder
+                    .with_dimension_override(sym, val)
+                    .map_err(|e| format!("Dimension override {}={} error: {}", sym, val, e))?;
+            }
+
+            builder = builder
+                .with_execution_providers([
+                    ort::execution_providers::DirectMLExecutionProvider::default()
+                        .with_device_id(0)
+                        .build(),
+                ])
+                .map_err(|e| format!("DirectML EP config error: {}", e))?;
+
+            builder
+                .commit_from_file(model_path)
+                .map_err(|e| format!("DirectML model load failed: {}", e))
+        })();
+
+        match try_dml {
+            Ok(sess) => {
+                log_info(&format!(
+                    "Loaded ONNX model {} on DirectML GPU (dims={:?}) in {:.2}s",
+                    model_name,
+                    dim_overrides,
+                    t0.elapsed().as_secs_f32()
+                ));
+                return Ok((sess, "DirectML GPU"));
+            }
+            Err(err) => {
+                log_warn(&format!(
+                    "DirectML load failed for {} ({}); falling back to CPU.",
+                    model_name, err
+                ));
+                let sess = build_ort_cpu_session(model_path)?;
+                return Ok((sess, "CPU (Fallback)"));
+            }
+        }
+    }
 
     #[cfg(target_os = "macos")]
-    let builder = builder
-        .with_execution_providers([
-            ort::execution_providers::CoreMLExecutionProvider::default().build(),
-        ])
-        .map_err(|e| format!("CoreML EP config error: {}", e))?;
+    {
+        set_last_op(&format!("ONNX load (CoreML): {}", model_name));
+        let try_coreml = (|| -> Result<ort::session::Session, String> {
+            let mut builder = ort::session::Session::builder()
+                .map_err(|e| format!("ONNX session builder error: {}", e))?;
+            for &(sym, val) in dim_overrides {
+                builder = builder
+                    .with_dimension_override(sym, val)
+                    .map_err(|e| format!("Dimension override {}={} error: {}", sym, val, e))?;
+            }
+            builder = builder
+                .with_execution_providers([
+                    ort::execution_providers::CoreMLExecutionProvider::default().build(),
+                ])
+                .map_err(|e| format!("CoreML EP config error: {}", e))?;
+            builder
+                .commit_from_file(model_path)
+                .map_err(|e| format!("CoreML model load failed: {}", e))
+        })();
 
-    builder
-        .commit_from_file(model_path)
-        .map_err(|e| format!("Failed loading ONNX model {:?}: {}", model_path, e))
+        match try_coreml {
+            Ok(sess) => {
+                log_info(&format!(
+                    "Loaded ONNX model {} on CoreML in {:.2}s",
+                    model_name,
+                    t0.elapsed().as_secs_f32()
+                ));
+                return Ok((sess, "CoreML"));
+            }
+            Err(err) => {
+                log_warn(&format!(
+                    "CoreML load failed for {} ({}); falling back to CPU.",
+                    model_name, err
+                ));
+                let sess = build_ort_cpu_session(model_path)?;
+                return Ok((sess, "CPU (Fallback)"));
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let sess = build_ort_cpu_session(model_path)?;
+        Ok((sess, "CPU"))
+    }
+}
+
+#[cfg(feature = "ai-onnx")]
+pub fn build_ort_session(model_path: &std::path::Path) -> Result<ort::session::Session, String> {
+    build_ort_session_with_dims(model_path, &[], true).map(|(s, _)| s)
 }
 
 /// Checks Hugging Face ETags (0-byte HEAD requests) for all installed models to detect upstream updates.

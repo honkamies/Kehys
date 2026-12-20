@@ -1,3 +1,4 @@
+use crate::logger::{log_info, log_warn, set_last_op};
 use crate::media::{decode_image_full, dynamic_to_rgb_f32};
 use crate::models::{is_model_installed, model_dir};
 use crate::recipe::SamPoint;
@@ -5,6 +6,7 @@ use crate::sidecar::save_mask_png;
 use image::imageops::FilterType;
 use image::{DynamicImage, GrayImage};
 use std::path::Path;
+use std::time::Instant;
 
 /// Morphological expand/contract + separable box blur feathering for refining any grayscale mask.
 pub fn refine_mask(width: u32, height: u32, data: &[u8], expand_px: f32, feather_px: f32) -> Vec<u8> {
@@ -152,12 +154,15 @@ fn heuristic_mask(img: &DynamicImage, kind: &str) -> GrayImage {
 
 /// Real ONNX BiRefNet Lite inference (1024x1024 ImageNet-normalized -> sigmoid high-res matte).
 #[cfg(feature = "ai-onnx")]
-fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayImage, String> {
+pub fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayImage, String> {
     use ndarray::Array4;
     use ort::value::TensorRef;
 
+    let _onnx_guard = crate::models::lock_onnx_inference();
+    let t0 = Instant::now();
     let model_path = model_dir("birefnet_lite").join("model.onnx");
-    let mut session = crate::models::build_ort_session(&model_path)?;
+    let (mut session, mut backend) =
+        crate::models::build_ort_session_with_dims(&model_path, &[], true)?;
 
     let sz = 1024usize;
     let resized = img.resize_exact(sz as u32, sz as u32, FilterType::Triangle).to_rgb8();
@@ -174,11 +179,39 @@ fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayImage
         }
     }
 
-    let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
-    let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
-    // BiRefNet outputs logits at the last output tensor (shape [1, 1, 1024, 1024])
-    let out_idx = outputs.len().saturating_sub(1);
-    let out = outputs[out_idx].try_extract_array::<f32>().map_err(|e| e.to_string())?;
+    set_last_op(&format!("BiRefNet Lite inference ({})", backend));
+    let run_res = {
+        let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+        session.run(ort::inputs![tensor]).map(|outputs| {
+            let out_idx = outputs.len().saturating_sub(1);
+            outputs[out_idx]
+                .try_extract_array::<f32>()
+                .map(|a| a.to_owned())
+                .map_err(|e| e.to_string())
+        })
+    };
+
+    let out = match run_res {
+        Ok(Ok(arr)) => arr,
+        Ok(Err(e)) => return Err(e),
+        Err(gpu_err) if backend != "CPU" && backend != "CPU (Fallback)" => {
+            log_warn(&format!(
+                "BiRefNet GPU run failed ({}); retrying on CPU.",
+                gpu_err
+            ));
+            session = crate::models::build_ort_cpu_session(&model_path)?;
+            backend = "CPU (Fallback)";
+            set_last_op("BiRefNet Lite inference (CPU Fallback)");
+            let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+            let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
+            let out_idx = outputs.len().saturating_sub(1);
+            outputs[out_idx]
+                .try_extract_array::<f32>()
+                .map_err(|e| e.to_string())?
+                .to_owned()
+        }
+        Err(e) => return Err(e.to_string()),
+    };
 
     let mut mask = vec![0u8; sz * sz];
     for y in 0..sz {
@@ -192,6 +225,13 @@ fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayImage
         }
     }
 
+    set_last_op("Idle");
+    log_info(&format!(
+        "BiRefNet completed (backend={}, elapsed={:.2}s)",
+        backend,
+        t0.elapsed().as_secs_f32()
+    ));
+
     let g = GrayImage::from_raw(sz as u32, sz as u32, mask).unwrap();
     let (ow, oh) = (img.width().min(1024), img.height().min(1024));
     Ok(image::imageops::resize(&g, ow, oh, FilterType::Triangle))
@@ -199,12 +239,18 @@ fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayImage
 
 /// Real ONNX SegFormer-B2 ADE20K inference (512x512 -> 150-class semantic sky/water/flora/architecture/person masks).
 #[cfg(feature = "ai-onnx")]
-fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImage, String> {
+pub fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImage, String> {
     use ndarray::Array4;
     use ort::value::TensorRef;
 
+    let _onnx_guard = crate::models::lock_onnx_inference();
+    let t0 = Instant::now();
     let model_path = model_dir("segformer_ade").join("model.onnx");
-    let mut session = crate::models::build_ort_session(&model_path)?;
+    let (mut session, mut backend) = crate::models::build_ort_session_with_dims(
+        &model_path,
+        &[("batch_size", 1), ("height", 512), ("width", 512)],
+        true,
+    )?;
 
     let sz = 512usize;
     let resized = img.resize_exact(sz as u32, sz as u32, FilterType::Triangle).to_rgb8();
@@ -221,9 +267,38 @@ fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImage, S
         }
     }
 
-    let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
-    let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
-    let logits = outputs[0].try_extract_array::<f32>().map_err(|e| e.to_string())?;
+    set_last_op(&format!("SegFormer-B2 '{}' inference ({})", kind, backend));
+    let run_res = {
+        let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+        session.run(ort::inputs![tensor]).map(|outputs| {
+            outputs[0]
+                .try_extract_array::<f32>()
+                .map(|a| a.to_owned())
+                .map_err(|e| e.to_string())
+        })
+    };
+
+    let logits = match run_res {
+        Ok(Ok(arr)) => arr,
+        Ok(Err(e)) => return Err(e),
+        Err(gpu_err) if backend != "CPU" && backend != "CPU (Fallback)" => {
+            log_warn(&format!(
+                "SegFormer GPU run failed ({}); retrying on CPU.",
+                gpu_err
+            ));
+            session = crate::models::build_ort_cpu_session(&model_path)?;
+            backend = "CPU (Fallback)";
+            set_last_op(&format!("SegFormer-B2 '{}' inference (CPU Fallback)", kind));
+            let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+            let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
+            outputs[0]
+                .try_extract_array::<f32>()
+                .map_err(|e| e.to_string())?
+                .to_owned()
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+
     let shape = logits.shape(); // [1, 150, H_out, W_out]
     let num_classes = shape[1];
     let oh = shape[2];
@@ -261,10 +336,24 @@ fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImage, S
                     target_sum += e;
                 }
             }
-            let prob = if denom > 0.0 { target_sum / denom } else if target_classes.contains(&best_c) { 1.0 } else { 0.0 };
+            let prob = if denom > 0.0 {
+                target_sum / denom
+            } else if target_classes.contains(&best_c) {
+                1.0
+            } else {
+                0.0
+            };
             mask[y * ow + x] = (prob.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         }
     }
+
+    set_last_op("Idle");
+    log_info(&format!(
+        "SegFormer '{}' completed (backend={}, elapsed={:.2}s)",
+        kind,
+        backend,
+        t0.elapsed().as_secs_f32()
+    ));
 
     let g = GrayImage::from_raw(ow as u32, oh as u32, mask).unwrap();
     let (tw, th) = (img.width().min(1024), img.height().min(1024));
@@ -272,16 +361,19 @@ fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImage, S
 }
 
 /// Real ONNX MobileSAM interactive point-prompt object selection ("Super Select AI").
+/// Uses Acly/MobileSAM ONNX schema:
+/// - Encoder input: `input_image` shape `[H, W, 3]` (Float32, 0..255 raw RGB; internal graph normalizes & pads to 1024)
+/// - Decoder inputs: `image_embeddings [1,256,64,64]`, `point_coords [1,N,2]` in 1024-scaled space,
+///   `point_labels [1,N]`, `mask_input [1,1,256,256]`, `has_mask_input [1]`, `orig_im_size [2]` (`[H, W]`).
 #[cfg(feature = "ai-onnx")]
-fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<GrayImage, String> {
+pub fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<GrayImage, String> {
     use ndarray::{Array1, Array2, Array3, Array4};
     use ort::value::TensorRef;
 
+    let _onnx_guard = crate::models::lock_onnx_inference();
+    let t0 = Instant::now();
     let enc_path = model_dir("mobilesam").join("mobile_sam_image_encoder.onnx");
     let dec_path = model_dir("mobilesam").join("sam_mask_decoder_single.onnx");
-
-    let mut enc_session = crate::models::build_ort_session(&enc_path)?;
-    let mut dec_session = crate::models::build_ort_session(&dec_path)?;
 
     let ow = img.width();
     let oh = img.height();
@@ -290,21 +382,56 @@ fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<GrayI
     let rh = ((oh as f32 * scale).round() as u32).clamp(1, 1024);
 
     let resized = img.resize_exact(rw, rh, FilterType::Triangle).to_rgb8();
-    let mean = [123.675f32, 116.28, 103.53];
-    let std = [58.395f32, 57.12, 57.375];
-    let mut input = Array4::<f32>::zeros((1, 3, 1024, 1024));
+    // HWC [rh, rw, 3] raw 0..255 f32 expected by Acly/MobileSAM encoder
+    let mut input = Array3::<f32>::zeros((rh as usize, rw as usize, 3));
     for y in 0..rh as usize {
         for x in 0..rw as usize {
             let p = resized.get_pixel(x as u32, y as u32);
-            input[[0, 0, y, x]] = (p[0] as f32 - mean[0]) / std[0];
-            input[[0, 1, y, x]] = (p[1] as f32 - mean[1]) / std[1];
-            input[[0, 2, y, x]] = (p[2] as f32 - mean[2]) / std[2];
+            input[[y, x, 0]] = p[0] as f32;
+            input[[y, x, 1]] = p[1] as f32;
+            input[[y, x, 2]] = p[2] as f32;
         }
     }
 
-    let enc_tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
-    let enc_out = enc_session.run(ort::inputs![enc_tensor]).map_err(|e| e.to_string())?;
-    let embeddings = enc_out[0].try_extract_array::<f32>().map_err(|e| e.to_string())?.to_owned();
+    let (mut enc_session, mut enc_backend) = crate::models::build_ort_session_with_dims(
+        &enc_path,
+        &[("image_height", rh as i64), ("image_width", rw as i64)],
+        true,
+    )?;
+
+    set_last_op(&format!("MobileSAM encoder ({})", enc_backend));
+    let enc_res = {
+        let enc_tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+        enc_session.run(ort::inputs![enc_tensor]).map(|out| {
+            out[0]
+                .try_extract_array::<f32>()
+                .map(|a| a.to_owned())
+                .map_err(|e| e.to_string())
+        })
+    };
+
+    let embeddings = match enc_res {
+        Ok(Ok(arr)) => arr,
+        Ok(Err(e)) => return Err(e),
+        Err(gpu_err) if enc_backend != "CPU" && enc_backend != "CPU (Fallback)" => {
+            log_warn(&format!(
+                "MobileSAM encoder GPU failed ({}); retrying on CPU.",
+                gpu_err
+            ));
+            enc_session = crate::models::build_ort_cpu_session(&enc_path)?;
+            enc_backend = "CPU (Fallback)";
+            set_last_op("MobileSAM encoder (CPU Fallback)");
+            let enc_tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+            let enc_out = enc_session
+                .run(ort::inputs![enc_tensor])
+                .map_err(|e| format!("MobileSAM encoder CPU fallback failed: {}", e))?;
+            enc_out[0]
+                .try_extract_array::<f32>()
+                .map_err(|e| e.to_string())?
+                .to_owned()
+        }
+        Err(e) => return Err(format!("MobileSAM encoder failed: {}", e)),
+    };
 
     // Build point prompt arrays (+ 1 padding point required by SAM ONNX export)
     let n_pts = points.len() + 1;
@@ -319,8 +446,11 @@ fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<GrayI
 
     let mask_input = Array4::<f32>::zeros((1, 1, 256, 256));
     let has_mask_input = Array1::<f32>::zeros(1);
-    let orig_im_size = Array1::<f32>::from_vec(vec![oh as f32, ow as f32]);
+    let orig_im_size = Array1::<f32>::from_vec(vec![rh as f32, rw as f32]);
 
+    // Decoder is tiny (~16MB, dynamic output resize) — run on CPU for instant (<40ms) crash-free decoding
+    let mut dec_session = crate::models::build_ort_cpu_session(&dec_path)?;
+    set_last_op("MobileSAM decoder (CPU)");
     let dec_out = dec_session
         .run(ort::inputs![
             "image_embeddings" => TensorRef::from_array_view(embeddings.view()).map_err(|e| e.to_string())?,
@@ -332,7 +462,9 @@ fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<GrayI
         ])
         .map_err(|e| format!("MobileSAM decoder failed: {}", e))?;
 
-    let masks = dec_out[0].try_extract_array::<f32>().map_err(|e| e.to_string())?;
+    let masks = dec_out[0]
+        .try_extract_array::<f32>()
+        .map_err(|e| e.to_string())?;
     let mshape = masks.shape();
     let mh = mshape[2];
     let mw = mshape[3];
@@ -345,6 +477,15 @@ fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<GrayI
             out[y * mw + x] = (prob.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         }
     }
+
+    set_last_op("Idle");
+    log_info(&format!(
+        "MobileSAM completed ({} pts, enc_backend={}, elapsed={:.2}s)",
+        points.len(),
+        enc_backend,
+        t0.elapsed().as_secs_f32()
+    ));
+
     let g = GrayImage::from_raw(mw as u32, mh as u32, out).unwrap();
     let (tw, th) = (ow.min(1024), oh.min(1024));
     Ok(image::imageops::resize(&g, tw, th, FilterType::Triangle))

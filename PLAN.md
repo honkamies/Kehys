@@ -6,10 +6,15 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.0` Production Release!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.2` Stability & AI Fix Release!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.0` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
-- **Completed in `v0.2.0`:**
+- **Build Status:** **GREEN** (`v0.2.2` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.2`:**
+  - **Fixed Windows `DirectML.dll` `0xc0000005` Crash on AI Denoise (SCUNet):** Configured mandatory DirectML session options (`with_memory_pattern(false)`, `with_parallel_execution(false)`), applied fixed symbolic dimension overrides (`batch=1, height=512, width=512`) with constant 512×512 tile padding, added global ONNX inference serialization + preview dedup lock, and added automatic CPU fallback on GPU runtime errors.
+  - **Fixed MobileSAM Click-to-Mask Input Schema:** Updated `run_mobilesam_points` to pass the rank-3 `[H, W, 3]` raw `0..255` tensor expected by `Acly/MobileSAM` with fixed encoder dimension overrides and CPU decoder, verified end-to-end along with SCUNet and BiRefNet Lite.
+  - **Added AI Accelerator Toggle (`Auto (GPU)` vs `CPU (Safe)`)** in the AI Models modal, persisted to `%LOCALAPPDATA%/KehysRAW/settings.json`.
+  - **Added Persistent Diagnostic & Native Crash Logging (`src-tauri/src/logger.rs`):** Writes timestamped logs, Rust panics (with backtrace), and native Windows SEH exceptions (`SetUnhandledExceptionFilter`) to `%LOCALAPPDATA%/KehysRAW/logs/kehys.log`, with an in-app **Diagnostic Logs** viewer and **Open Log Folder** button in the AI Models modal.
+- **Completed in `v0.2.0` / `v0.2.1`:**
   - Full Lightroom keyboard navigation (`Esc` smart back/unzoom, 2D Browse grid arrows, Develop filmstrip arrows, `Enter`/`Space`/`Z`/`+`/`-`/`0`/`R`/`H`/`B`/`S`/`\`).
   - Disk-backed Preset Saving System (`%LOCALAPPDATA%/KehysRAW/presets/*.kehys-preset.json`) with selective parameter checkboxes, groups, update, delete, import/export, and Browse batch apply.
   - Non-destructive 8-handle Crop Box with aspect-ratio lock, `Enter`/double-click commit, and automatic zoom-to-fit.

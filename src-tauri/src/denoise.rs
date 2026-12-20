@@ -1,3 +1,4 @@
+use crate::logger::{log_info, log_warn, set_last_op};
 use crate::media::{cache_root_dir, decode_image_full, dynamic_to_rgb_f32, rgb_f32_to_rgb8};
 use crate::models::{is_model_installed, model_dir};
 use image::imageops::FilterType;
@@ -7,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Instant, UNIX_EPOCH};
 
 /// Classical fast edge-aware YCbCr luminance & chroma noise reduction (runs offline with zero models).
 pub fn classical_denoise_rgb(
@@ -175,102 +176,164 @@ pub fn run_scunet_tiled(
     };
     let model_path = model_dir(model_id).join(onnx_name);
 
-    let mut session = crate::models::build_ort_session(&model_path)?;
+    // Serialize ONNX sessions so DirectML/GPU never races across concurrent requests.
+    let _onnx_guard = crate::models::lock_onnx_inference();
+    let t_total = Instant::now();
 
-    // SCUNet requires multiples of 64. Use 512x512 tiles with 64px feathered overlap.
-    let tile_size: usize = 512;
-    let overlap: usize = 64;
-    let stride = tile_size - overlap;
+    // SCUNet has dynamic symbolic dims ("batch", "height", "width") which crash DirectML.dll
+    // unless fixed to a constant tile size before EP registration. Every tile is padded to 512x512.
+    const TILE_SIZE: usize = 512;
+    const OVERLAP: usize = 64;
+    const STRIDE: usize = TILE_SIZE - OVERLAP;
+
+    let (mut session, mut backend) = crate::models::build_ort_session_with_dims(
+        &model_path,
+        &[
+            ("batch", 1),
+            ("height", TILE_SIZE as i64),
+            ("width", TILE_SIZE as i64),
+        ],
+        true,
+    )?;
 
     let mut accum = vec![0.0f32; w * h * 3];
     let mut weight = vec![0.0f32; w * h];
 
     // Precompute 1D raised-cosine feather window for seamless tile blending
-    let mut win1d = vec![1.0f32; tile_size];
-    for i in 0..overlap {
-        let t = (i as f32 + 0.5) / overlap as f32;
+    let mut win1d = vec![1.0f32; TILE_SIZE];
+    for i in 0..OVERLAP {
+        let t = (i as f32 + 0.5) / OVERLAP as f32;
         let wv = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
         win1d[i] = wv;
-        win1d[tile_size - 1 - i] = wv;
+        win1d[TILE_SIZE - 1 - i] = wv;
     }
 
+    // Collect tile origins up front so we know the exact tile count for logging
+    let mut tiles: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut y0 = 0usize;
     loop {
-        let ty = if y0 + tile_size > h {
-            h.saturating_sub(tile_size)
+        let ty = if y0 + TILE_SIZE > h {
+            h.saturating_sub(TILE_SIZE)
         } else {
             y0
         };
-        let th = (h - ty).min(tile_size);
-        let pad_h = ((th + 63) / 64) * 64;
-
+        let th = (h - ty).min(TILE_SIZE);
         let mut x0 = 0usize;
         loop {
-            let tx = if x0 + tile_size > w {
-                w.saturating_sub(tile_size)
+            let tx = if x0 + TILE_SIZE > w {
+                w.saturating_sub(TILE_SIZE)
             } else {
                 x0
             };
-            let tw = (w - tx).min(tile_size);
-            let pad_w = ((tw + 63) / 64) * 64;
-
-            let mut input = Array4::<f32>::zeros((1, 3, pad_h, pad_w));
-            for py in 0..pad_h {
-                let sy = (ty + py.min(th - 1)).min(h - 1);
-                for px in 0..pad_w {
-                    let sx = (tx + px.min(tw - 1)).min(w - 1);
-                    let idx = (sy * w + sx) * 3;
-                    input[[0, 0, py, px]] = src[idx];
-                    input[[0, 1, py, px]] = src[idx + 1];
-                    input[[0, 2, py, px]] = src[idx + 2];
-                }
-            }
-
-            let tensor = TensorRef::from_array_view(input.view())
-                .map_err(|e| format!("Tensor view error: {}", e))?;
-            let outputs = session
-                .run(ort::inputs![tensor])
-                .map_err(|e| format!("SCUNet inference failed: {}", e))?;
-            let out_view = outputs[0]
-                .try_extract_array::<f32>()
-                .map_err(|e| format!("Output extract failed: {}", e))?;
-
-            for py in 0..th {
-                let wy = if ty == 0 && py < overlap {
-                    1.0
-                } else if ty + th == h && py >= th.saturating_sub(overlap) {
-                    1.0
-                } else {
-                    win1d[py.min(tile_size - 1)]
-                };
-                for px in 0..tw {
-                    let wx = if tx == 0 && px < overlap {
-                        1.0
-                    } else if tx + tw == w && px >= tw.saturating_sub(overlap) {
-                        1.0
-                    } else {
-                        win1d[px.min(tile_size - 1)]
-                    };
-                    let ww = (wx * wy).max(1e-4);
-                    let oy = ty + py;
-                    let ox = tx + px;
-                    let p_idx = oy * w + ox;
-                    accum[p_idx * 3] += out_view[[0, 0, py, px]].clamp(0.0, 1.0) * ww;
-                    accum[p_idx * 3 + 1] += out_view[[0, 1, py, px]].clamp(0.0, 1.0) * ww;
-                    accum[p_idx * 3 + 2] += out_view[[0, 2, py, px]].clamp(0.0, 1.0) * ww;
-                    weight[p_idx] += ww;
-                }
-            }
-
+            let tw = (w - tx).min(TILE_SIZE);
+            tiles.push((tx, ty, tw, th));
             if tx + tw >= w {
                 break;
             }
-            x0 += stride;
+            x0 += STRIDE;
         }
         if ty + th >= h {
             break;
         }
-        y0 += stride;
+        y0 += STRIDE;
+    }
+
+    let total_tiles = tiles.len();
+    log_info(&format!(
+        "SCUNet start: model={} image={}x{} tiles={} backend={}",
+        model_id, w, h, total_tiles, backend
+    ));
+
+    let mut input = Array4::<f32>::zeros((1, 3, TILE_SIZE, TILE_SIZE));
+
+    for (tile_idx, &(tx, ty, tw, th)) in tiles.iter().enumerate() {
+        set_last_op(&format!(
+            "SCUNet {} tile {}/{} ({})",
+            model_id,
+            tile_idx + 1,
+            total_tiles,
+            backend
+        ));
+
+        for py in 0..TILE_SIZE {
+            let sy = (ty + py.min(th.saturating_sub(1))).min(h.saturating_sub(1));
+            for px in 0..TILE_SIZE {
+                let sx = (tx + px.min(tw.saturating_sub(1))).min(w.saturating_sub(1));
+                let idx = (sy * w + sx) * 3;
+                input[[0, 0, py, px]] = src[idx];
+                input[[0, 1, py, px]] = src[idx + 1];
+                input[[0, 2, py, px]] = src[idx + 2];
+            }
+        }
+
+        let run_result = {
+            let tensor = TensorRef::from_array_view(input.view())
+                .map_err(|e| format!("Tensor view error: {}", e))?;
+            session.run(ort::inputs![tensor]).map(|outputs| {
+                outputs[0]
+                    .try_extract_array::<f32>()
+                    .map(|v| v.to_owned())
+                    .map_err(|e| format!("Output extract failed: {}", e))
+            })
+        };
+
+        let out_arr = match run_result {
+            Ok(Ok(arr)) => arr,
+            Ok(Err(e)) => return Err(e),
+            Err(gpu_err) if backend != "CPU" && backend != "CPU (Fallback)" => {
+                log_warn(&format!(
+                    "SCUNet GPU tile {}/{} failed ({}); retrying on CPU fallback.",
+                    tile_idx + 1,
+                    total_tiles,
+                    gpu_err
+                ));
+                session = crate::models::build_ort_cpu_session(&model_path)?;
+                backend = "CPU (Fallback)";
+                set_last_op(&format!(
+                    "SCUNet {} tile {}/{} (CPU Fallback)",
+                    model_id,
+                    tile_idx + 1,
+                    total_tiles
+                ));
+                let tensor = TensorRef::from_array_view(input.view())
+                    .map_err(|e| format!("Tensor view error: {}", e))?;
+                let outputs = session
+                    .run(ort::inputs![tensor])
+                    .map_err(|e| format!("SCUNet CPU fallback failed: {}", e))?;
+                outputs[0]
+                    .try_extract_array::<f32>()
+                    .map_err(|e| format!("Output extract failed: {}", e))?
+                    .to_owned()
+            }
+            Err(e) => return Err(format!("SCUNet inference failed: {}", e)),
+        };
+
+        for py in 0..th {
+            let wy = if ty == 0 && py < OVERLAP {
+                1.0
+            } else if ty + th == h && py >= th.saturating_sub(OVERLAP) {
+                1.0
+            } else {
+                win1d[py.min(TILE_SIZE - 1)]
+            };
+            for px in 0..tw {
+                let wx = if tx == 0 && px < OVERLAP {
+                    1.0
+                } else if tx + tw == w && px >= tw.saturating_sub(OVERLAP) {
+                    1.0
+                } else {
+                    win1d[px.min(TILE_SIZE - 1)]
+                };
+                let ww = (wx * wy).max(1e-4);
+                let oy = ty + py;
+                let ox = tx + px;
+                let p_idx = oy * w + ox;
+                accum[p_idx * 3] += out_arr[[0, 0, py, px]].clamp(0.0, 1.0) * ww;
+                accum[p_idx * 3 + 1] += out_arr[[0, 1, py, px]].clamp(0.0, 1.0) * ww;
+                accum[p_idx * 3 + 2] += out_arr[[0, 2, py, px]].clamp(0.0, 1.0) * ww;
+                weight[p_idx] += ww;
+            }
+        }
     }
 
     for i in 0..(w * h) {
@@ -279,6 +342,17 @@ pub fn run_scunet_tiled(
         accum[i * 3 + 1] = (accum[i * 3 + 1] * inv).clamp(0.0, 1.0);
         accum[i * 3 + 2] = (accum[i * 3 + 2] * inv).clamp(0.0, 1.0);
     }
+
+    set_last_op("Idle");
+    log_info(&format!(
+        "SCUNet completed: model={} image={}x{} tiles={} backend={} elapsed={:.2}s",
+        model_id,
+        w,
+        h,
+        total_tiles,
+        backend,
+        t_total.elapsed().as_secs_f32()
+    ));
 
     Ok(accum)
 }
@@ -293,6 +367,9 @@ pub fn run_scunet_tiled(
     Ok(classical_denoise_rgb(w, h, src, 75.0, 85.0, 40.0))
 }
 
+static DENOISE_COMPUTE_LOCK: once_cell::sync::Lazy<std::sync::Mutex<()>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(()));
+
 /// Generates or retrieves a cached AI-denoised preview JPEG for Develop viewport blending.
 pub fn get_or_compute_ai_denoise_preview(
     photo_path: &Path,
@@ -301,12 +378,37 @@ pub fn get_or_compute_ai_denoise_preview(
 ) -> Result<Vec<u8>, String> {
     let cache_path = ai_denoise_cache_path(photo_path, model_id, max_dim);
     if cache_path.is_file() {
-        let img = image::open(&cache_path).map_err(|e| e.to_string())?.to_rgb8();
-        let mut buf = Cursor::new(Vec::new());
-        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 96);
-        enc.encode_image(&img).map_err(|e| e.to_string())?;
-        return Ok(buf.into_inner());
+        if let Ok(opened) = image::open(&cache_path) {
+            let img = opened.to_rgb8();
+            let mut buf = Cursor::new(Vec::new());
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 96);
+            enc.encode_image(&img).map_err(|e| e.to_string())?;
+            return Ok(buf.into_inner());
+        }
     }
+
+    // Serialize preview computation so `prepareAiDenoise` and `kehys://denoise` share the cache
+    let _compute_guard = DENOISE_COMPUTE_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+
+    // Re-check cache after acquiring lock
+    if cache_path.is_file() {
+        if let Ok(opened) = image::open(&cache_path) {
+            let img = opened.to_rgb8();
+            let mut buf = Cursor::new(Vec::new());
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 96);
+            enc.encode_image(&img).map_err(|e| e.to_string())?;
+            return Ok(buf.into_inner());
+        }
+    }
+
+    log_info(&format!(
+        "Computing AI denoise preview: photo={:?} model={} max_dim={}",
+        photo_path.file_name().unwrap_or_default(),
+        model_id,
+        max_dim
+    ));
 
     let img = decode_image_full(photo_path)?;
     let (ow, oh) = img.dimensions();
@@ -328,7 +430,10 @@ pub fn get_or_compute_ai_denoise_preview(
     if let Some(parent) = cache_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let _ = rgb8.save(&cache_path);
+    let tmp_path = cache_path.with_extension("tmp.png");
+    if rgb8.save(&tmp_path).is_ok() {
+        let _ = fs::rename(&tmp_path, &cache_path);
+    }
 
     let mut buf = Cursor::new(Vec::new());
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 96);

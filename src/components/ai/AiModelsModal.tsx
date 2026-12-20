@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Cpu,
   Download,
+  FileText,
+  FolderOpen,
   RefreshCw,
   Trash2,
   X,
@@ -17,6 +19,9 @@ import {
   getModelsDir,
   getSystemCapabilities,
   isTauriEnv,
+  openLogsFolder,
+  readRecentLogs,
+  setAiBackend,
 } from '../../api/tauri';
 import { useAppStore } from '../../store/appStore';
 
@@ -48,6 +53,8 @@ export const AiModelsModal: React.FC = () => {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateFlags, setUpdateFlags] = useState<Record<string, boolean>>({});
   const [updateCheckInfo, setUpdateCheckInfo] = useState<string | null>(null);
+  const [showLogs, setShowLogs] = useState(false);
+  const [logText, setLogText] = useState('');
 
   useEffect(() => {
     if (!aiModelsModalOpen) return;
@@ -138,7 +145,36 @@ export const AiModelsModal: React.FC = () => {
     setStatusMessage(`Removed local AI model: ${id}`);
   };
 
+  const handleBackendChange = async (mode: 'auto' | 'cpu') => {
+    try {
+      await setAiBackend(mode);
+      const nextCaps = await getSystemCapabilities();
+      setCaps(nextCaps);
+      setStatusMessage(
+        mode === 'cpu'
+          ? 'AI Accelerator switched to CPU Safe Mode.'
+          : 'AI Accelerator switched to Auto (GPU + CPU Fallback).'
+      );
+    } catch (err) {
+      setErrorMsg(`Failed changing AI backend: ${String(err)}`);
+    }
+  };
+
+  const handleToggleLogs = async () => {
+    const next = !showLogs;
+    setShowLogs(next);
+    if (next) {
+      try {
+        const text = await readRecentLogs(120);
+        setLogText(text);
+      } catch (err) {
+        setLogText(`Unable to read logs: ${String(err)}`);
+      }
+    }
+  };
+
   const anyInstalled = aiModels.some((m) => m.installed);
+  const currentBackend = caps.aiBackend === 'cpu' ? 'cpu' : 'auto';
 
   return (
     <div className="modal-backdrop" onClick={() => !downloadingId && setAiModelsModalOpen(false)}>
@@ -171,23 +207,43 @@ export const AiModelsModal: React.FC = () => {
               color: 'var(--text-2)',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span>
                 Accelerator:{' '}
                 <strong style={{ color: 'var(--accent)' }}>
                   {caps.gpuProvider || 'DirectML / CPU'}
                 </strong>
               </span>
-              <button
-                className="btn"
-                style={{ padding: '3px 8px', fontSize: 10.5 }}
-                disabled={checkingUpdates || !!downloadingId || !anyInstalled}
-                onClick={handleCheckUpdates}
-                title="Compare installed model ETag hashes against Hugging Face"
-              >
-                <RefreshCw size={11} />
-                {checkingUpdates ? 'Checking…' : 'Check for Updates'}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div className="segmented" style={{ fontSize: 10.5 }}>
+                  <button
+                    className={`seg-btn ${currentBackend === 'auto' ? 'active' : ''}`}
+                    style={{ padding: '2px 8px', fontSize: 10.5 }}
+                    onClick={() => handleBackendChange('auto')}
+                    title="Use GPU acceleration (DirectML on Windows / CoreML on macOS) with automatic CPU fallback"
+                  >
+                    Auto (GPU)
+                  </button>
+                  <button
+                    className={`seg-btn ${currentBackend === 'cpu' ? 'active' : ''}`}
+                    style={{ padding: '2px 8px', fontSize: 10.5 }}
+                    onClick={() => handleBackendChange('cpu')}
+                    title="Run AI models strictly on multi-threaded CPU (maximum compatibility)"
+                  >
+                    CPU (Safe)
+                  </button>
+                </div>
+                <button
+                  className="btn"
+                  style={{ padding: '3px 8px', fontSize: 10.5 }}
+                  disabled={checkingUpdates || !!downloadingId || !anyInstalled}
+                  onClick={handleCheckUpdates}
+                  title="Compare installed model ETag hashes against Hugging Face"
+                >
+                  <RefreshCw size={11} />
+                  {checkingUpdates ? 'Checking…' : 'Check for Updates'}
+                </button>
+              </div>
             </div>
             <div style={{ fontSize: 10, color: 'var(--text-3)' }}>
               Public open-source Hugging Face repos (zero sign-in). Stored locally in: {modelsDir || '%LOCALAPPDATA%\\KehysRAW\\models'}
@@ -323,9 +379,56 @@ export const AiModelsModal: React.FC = () => {
               </div>
             );
           })}
+          {showLogs && (
+            <div
+              style={{
+                background: '#111111',
+                border: '1px solid var(--border)',
+                borderRadius: 6,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5, color: 'var(--text-2)' }}>
+                <span>Diagnostic &amp; Crash Log ({caps.logPath || '%LOCALAPPDATA%\\KehysRAW\\logs\\kehys.log'})</span>
+                <button
+                  className="btn"
+                  style={{ padding: '2px 8px', fontSize: 10 }}
+                  onClick={() => openLogsFolder().catch(() => {})}
+                >
+                  <FolderOpen size={11} /> Open Logs Folder
+                </button>
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  maxHeight: 160,
+                  overflow: 'auto',
+                  fontSize: 10,
+                  lineHeight: 1.4,
+                  fontFamily: 'var(--font-mono)',
+                  color: '#c7d2fe',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-all',
+                }}
+              >
+                {logText || 'No log entries yet.'}
+              </pre>
+            </div>
+          )}
         </div>
 
-        <div className="modal-footer">
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className="btn" onClick={handleToggleLogs}>
+              <FileText size={12} /> {showLogs ? 'Hide Logs' : 'Diagnostic Logs'}
+            </button>
+            <button className="btn" onClick={() => openLogsFolder().catch(() => {})}>
+              <FolderOpen size={12} /> Open Log Folder
+            </button>
+          </div>
           <button className="btn" disabled={!!downloadingId} onClick={() => setAiModelsModalOpen(false)}>
             Done
           </button>

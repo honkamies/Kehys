@@ -2,6 +2,7 @@ pub mod ai_mask;
 pub mod denoise;
 pub mod export;
 pub mod fs_browser;
+pub mod logger;
 pub mod media;
 pub mod models;
 pub mod pipeline;
@@ -17,10 +18,11 @@ use crate::fs_browser::{
     count_folder_media_batch, get_quick_roots, list_subfolders, scan_folder_media, ExifSummary,
     FolderNode, MediaItem,
 };
+use crate::logger::{init_logging, log_error, log_file_path, logs_dir, read_recent_logs};
 use crate::media::{get_develop_preview_jpeg, get_thumbnail_jpeg, read_exif_summary};
 use crate::models::{
-    cancel_model_download, check_model_updates, delete_model, download_model, model_registry,
-    models_root_dir, AiModelInfo,
+    cancel_model_download, check_model_updates, delete_model, download_model, get_ai_backend,
+    model_registry, models_root_dir, set_ai_backend, AiModelInfo,
 };
 use crate::presets::{
     delete_user_preset, export_user_preset, import_user_preset, list_user_presets,
@@ -245,8 +247,57 @@ fn cmd_cancel_export() {
 }
 
 #[tauri::command]
+fn cmd_get_ai_backend() -> String {
+    get_ai_backend()
+}
+
+#[tauri::command]
+fn cmd_set_ai_backend(mode: String) -> Result<String, String> {
+    set_ai_backend(&mode)
+}
+
+#[tauri::command]
+fn cmd_get_log_path() -> String {
+    log_file_path().to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn cmd_read_recent_logs(max_lines: Option<usize>) -> String {
+    read_recent_logs(max_lines.unwrap_or(120))
+}
+
+#[tauri::command]
+fn cmd_open_logs_folder() -> Result<(), String> {
+    let dir = logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed opening logs folder: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed opening logs folder: {}", e))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed opening logs folder: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn cmd_get_system_capabilities() -> HashMap<String, String> {
     let mut map = HashMap::new();
+    let backend = get_ai_backend();
     map.insert("platform".to_string(), std::env::consts::OS.to_string());
     map.insert(
         "cpuThreads".to_string(),
@@ -256,12 +307,19 @@ fn cmd_get_system_capabilities() -> HashMap<String, String> {
         "onnxEnabled".to_string(),
         cfg!(feature = "ai-onnx").to_string(),
     );
+    map.insert("aiBackend".to_string(), backend.clone());
+    map.insert(
+        "logPath".to_string(),
+        log_file_path().to_string_lossy().to_string(),
+    );
     map.insert(
         "gpuProvider".to_string(),
-        if cfg!(target_os = "windows") && cfg!(feature = "ai-onnx") {
-            "DirectML (DX12 GPU) / CPU Fallback".to_string()
+        if backend == "cpu" {
+            "CPU Safe Mode (Multi-threaded)".to_string()
+        } else if cfg!(target_os = "windows") && cfg!(feature = "ai-onnx") {
+            "DirectML (DX12 GPU) + Auto CPU Fallback".to_string()
         } else if cfg!(target_os = "macos") && cfg!(feature = "ai-onnx") {
-            "CoreML (Apple Neural Engine / GPU) / CPU Fallback".to_string()
+            "CoreML (Apple Neural Engine / GPU) + Auto CPU Fallback".to_string()
         } else {
             "CPU".to_string()
         },
@@ -283,6 +341,7 @@ fn parse_query_params(query: &str) -> HashMap<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    init_logging();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("kehys", |_ctx, request, responder| {
@@ -356,11 +415,14 @@ pub fn run() {
                                 .header("Access-Control-Allow-Origin", "*")
                                 .body(bytes)
                                 .unwrap(),
-                            Err(err) => Response::builder()
-                                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                                .header("Access-Control-Allow-Origin", "*")
-                                .body(err.into_bytes())
-                                .unwrap(),
+                            Err(err) => {
+                                log_error(&format!("kehys://denoise failed: {}", err));
+                                Response::builder()
+                                    .status(StatusCode::INTERNAL_SERVER_ERROR)
+                                    .header("Access-Control-Allow-Origin", "*")
+                                    .body(err.into_bytes())
+                                    .unwrap()
+                            }
                         }
                     }
                     "mask" => {
@@ -417,6 +479,11 @@ pub fn run() {
             cmd_check_ai_model_updates,
             cmd_get_models_dir,
             cmd_delete_ai_model,
+            cmd_get_ai_backend,
+            cmd_set_ai_backend,
+            cmd_get_log_path,
+            cmd_read_recent_logs,
+            cmd_open_logs_folder,
             cmd_generate_ai_mask,
             cmd_prepare_ai_denoise,
             cmd_export_batch,

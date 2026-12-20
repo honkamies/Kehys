@@ -344,6 +344,31 @@ export async function deleteAiModel(modelId: string): Promise<void> {
   return invoke<void>('cmd_delete_ai_model', { modelId });
 }
 
+export async function getAiBackend(): Promise<string> {
+  if (isDemoMode()) return 'auto';
+  return invoke<string>('cmd_get_ai_backend');
+}
+
+export async function setAiBackend(mode: 'auto' | 'cpu'): Promise<string> {
+  if (isDemoMode()) return mode;
+  return invoke<string>('cmd_set_ai_backend', { mode });
+}
+
+export async function getLogPath(): Promise<string> {
+  if (isDemoMode()) return '%LOCALAPPDATA%\\KehysRAW\\logs\\kehys.log';
+  return invoke<string>('cmd_get_log_path');
+}
+
+export async function readRecentLogs(maxLines = 120): Promise<string> {
+  if (isDemoMode()) return '[Demo] Diagnostic logging active.';
+  return invoke<string>('cmd_read_recent_logs', { maxLines });
+}
+
+export async function openLogsFolder(): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_open_logs_folder');
+}
+
 export async function generateAiMask(params: {
   photoPath: string;
   maskId: string;
