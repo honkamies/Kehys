@@ -33,7 +33,6 @@ import { Accordion } from '../ui/Accordion';
 import { SliderRow } from '../ui/SliderRow';
 import { ColorWheelControl } from './ColorWheelControl';
 import { HistogramPanel } from './HistogramPanel';
-import { PresetsPanel } from './PresetsPanel';
 import { ToneCurveEditor } from './ToneCurveEditor';
 
 const HSL_BANDS: { id: HslBand; label: string; color: string }[] = [
@@ -68,7 +67,7 @@ function loadDevFavorites(): string[] {
 }
 
 export const DevelopRightPanel: React.FC = () => {
-  const [dockTab, setDockTab] = useState<'develop' | 'masks' | 'presets'>('develop');
+  const [dockTab, setDockTab] = useState<'develop' | 'masks'>('develop');
   const [hslMode, setHslMode] = useState<'h' | 's' | 'l'>('s');
   const [busyAi, setBusyAi] = useState<string | null>(null);
   const [devFavorites, setDevFavorites] = useState<string[]>(loadDevFavorites);
@@ -828,12 +827,6 @@ export const DevelopRightPanel: React.FC = () => {
         >
           <Layers size={12} /> Masks {recipe.masks.length > 0 ? `(${recipe.masks.length})` : ''}
         </button>
-        <button
-          className={`dock-tab ${dockTab === 'presets' ? 'active' : ''}`}
-          onClick={() => setDockTab('presets')}
-        >
-          <Sparkles size={12} /> Presets
-        </button>
       </div>
 
       <div className="panel-scroll">
@@ -1482,8 +1475,6 @@ export const DevelopRightPanel: React.FC = () => {
           </div>
         )}
 
-        {/* PRESETS TAB */}
-        {dockTab === 'presets' && <PresetsPanel />}
       </div>
     </aside>
   );

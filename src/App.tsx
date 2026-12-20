@@ -3,6 +3,7 @@ import { TopBar } from './components/TopBar';
 import { FolderTree } from './components/browse/FolderTree';
 import { PhotoGrid } from './components/browse/PhotoGrid';
 import { BrowseInspector } from './components/browse/BrowseInspector';
+import { DevelopPresetsSidebar } from './components/develop/DevelopPresetsSidebar';
 import { DevelopViewport } from './components/develop/DevelopViewport';
 import { DevelopRightPanel } from './components/develop/DevelopRightPanel';
 import { ExportModal } from './components/export/ExportModal';
@@ -222,6 +223,7 @@ export const App: React.FC = () => {
           </>
         ) : (
           <>
+            <DevelopPresetsSidebar />
             <DevelopViewport />
             <DevelopRightPanel />
           </>

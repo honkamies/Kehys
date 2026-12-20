@@ -314,6 +314,33 @@ export async function getPresetsDir(): Promise<string> {
   return invoke<string>('cmd_get_presets_dir');
 }
 
+export async function listPresetFolders(): Promise<string[]> {
+  if (isDemoMode()) return ['My Presets', 'Nordic Looks', 'Portraits'];
+  return invoke<string[]>('cmd_list_preset_folders');
+}
+
+export async function createPresetFolder(name: string): Promise<string[]> {
+  if (isDemoMode()) return ['My Presets', name];
+  return invoke<string[]>('cmd_create_preset_folder', { name });
+}
+
+export async function renamePresetFolder(oldName: string, newName: string): Promise<string[]> {
+  if (isDemoMode()) return ['My Presets', newName];
+  return invoke<string[]>('cmd_rename_preset_folder', { oldName, newName });
+}
+
+export async function deletePresetFolder(name: string): Promise<string[]> {
+  if (isDemoMode()) return ['My Presets'];
+  return invoke<string[]>('cmd_delete_preset_folder', { name });
+}
+
+export async function movePresetToFolder(
+  presetId: string,
+  targetFolder: string
+): Promise<UserPreset> {
+  return invoke<UserPreset>('cmd_move_preset_to_folder', { presetId, targetFolder });
+}
+
 export async function listAiModels(): Promise<AiModelInfo[]> {
   if (isDemoMode()) return DEMO_MODELS;
   return invoke<AiModelInfo[]>('cmd_list_ai_models');

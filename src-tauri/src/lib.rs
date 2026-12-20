@@ -25,8 +25,9 @@ use crate::models::{
     model_registry, models_root_dir, set_ai_backend, AiModelInfo,
 };
 use crate::presets::{
-    delete_user_preset, export_user_preset, import_user_preset, list_user_presets,
-    presets_root_dir, save_user_preset, UserPreset,
+    create_preset_folder, delete_preset_folder, delete_user_preset, export_user_preset,
+    import_user_preset, list_preset_folders, list_user_presets, move_preset_to_folder,
+    presets_root_dir, rename_preset_folder, save_user_preset, UserPreset,
 };
 use crate::recipe::{EditRecipe, SamPoint};
 use crate::sidecar::{delete_sidecar, load_mask_png, load_recipe, save_recipe};
@@ -140,6 +141,34 @@ fn cmd_import_user_preset(src_path: String) -> Result<UserPreset, String> {
 #[tauri::command]
 fn cmd_get_presets_dir() -> String {
     presets_root_dir().to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn cmd_list_preset_folders() -> Vec<String> {
+    list_preset_folders()
+}
+
+#[tauri::command]
+fn cmd_create_preset_folder(name: String) -> Result<Vec<String>, String> {
+    create_preset_folder(&name)
+}
+
+#[tauri::command]
+fn cmd_rename_preset_folder(old_name: String, new_name: String) -> Result<Vec<String>, String> {
+    rename_preset_folder(&old_name, &new_name)
+}
+
+#[tauri::command]
+fn cmd_delete_preset_folder(name: String) -> Result<Vec<String>, String> {
+    delete_preset_folder(&name)
+}
+
+#[tauri::command]
+fn cmd_move_preset_to_folder(
+    preset_id: String,
+    target_folder: String,
+) -> Result<UserPreset, String> {
+    move_preset_to_folder(&preset_id, &target_folder)
 }
 
 #[tauri::command]
@@ -473,6 +502,11 @@ pub fn run() {
             cmd_export_user_preset,
             cmd_import_user_preset,
             cmd_get_presets_dir,
+            cmd_list_preset_folders,
+            cmd_create_preset_folder,
+            cmd_rename_preset_folder,
+            cmd_delete_preset_folder,
+            cmd_move_preset_to_folder,
             cmd_list_ai_models,
             cmd_download_ai_model,
             cmd_cancel_ai_model_download,

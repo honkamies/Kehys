@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,9 +15,149 @@ pub struct UserPreset {
     pub patch: Value,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct FoldersManifest {
+    folders: Vec<String>,
+}
+
 pub fn presets_root_dir() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join("KehysRAW").join("presets")
+}
+
+fn folders_manifest_path() -> PathBuf {
+    presets_root_dir().join("folders.json")
+}
+
+fn load_folders_manifest() -> Vec<String> {
+    let p = folders_manifest_path();
+    fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str::<FoldersManifest>(&s).ok())
+        .map(|m| m.folders)
+        .unwrap_or_default()
+}
+
+fn save_folders_manifest(folders: &[String]) -> Result<(), String> {
+    let dir = presets_root_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("Cannot create presets dir: {}", e))?;
+    let mut set = BTreeSet::new();
+    for f in folders {
+        let trimmed = f.trim();
+        if !trimmed.is_empty() {
+            set.insert(trimmed.to_string());
+        }
+    }
+    let manifest = FoldersManifest {
+        folders: set.into_iter().collect(),
+    };
+    let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    fs::write(folders_manifest_path(), json).map_err(|e| format!("Failed saving folders.json: {}", e))
+}
+
+pub fn list_preset_folders() -> Vec<String> {
+    let mut set = BTreeSet::new();
+    set.insert("My Presets".to_string());
+    for f in load_folders_manifest() {
+        let t = f.trim();
+        if !t.is_empty() {
+            set.insert(t.to_string());
+        }
+    }
+    for p in list_user_presets() {
+        let t = p.group.trim();
+        if !t.is_empty() {
+            set.insert(t.to_string());
+        }
+    }
+    let mut out: Vec<String> = set.into_iter().collect();
+    out.sort_by(|a, b| {
+        if a == "My Presets" {
+            std::cmp::Ordering::Less
+        } else if b == "My Presets" {
+            std::cmp::Ordering::Greater
+        } else {
+            a.to_lowercase().cmp(&b.to_lowercase())
+        }
+    });
+    out
+}
+
+pub fn create_preset_folder(name: &str) -> Result<Vec<String>, String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("Folder name cannot be empty.".to_string());
+    }
+    let mut folders = load_folders_manifest();
+    if !folders.iter().any(|f| f.eq_ignore_ascii_case(clean)) {
+        folders.push(clean.to_string());
+        save_folders_manifest(&folders)?;
+    }
+    Ok(list_preset_folders())
+}
+
+pub fn rename_preset_folder(old_name: &str, new_name: &str) -> Result<Vec<String>, String> {
+    let old_clean = old_name.trim();
+    let new_clean = new_name.trim();
+    if old_clean.is_empty() || new_clean.is_empty() {
+        return Err("Folder name cannot be empty.".to_string());
+    }
+    if old_clean == "My Presets" {
+        return Err("Default folder 'My Presets' cannot be renamed.".to_string());
+    }
+
+    let mut folders: Vec<String> = load_folders_manifest()
+        .into_iter()
+        .filter(|f| !f.eq_ignore_ascii_case(old_clean))
+        .collect();
+    if !folders.iter().any(|f| f.eq_ignore_ascii_case(new_clean)) {
+        folders.push(new_clean.to_string());
+    }
+    save_folders_manifest(&folders)?;
+
+    // Move all presets currently in old_clean -> new_clean
+    for mut preset in list_user_presets() {
+        if preset.group.eq_ignore_ascii_case(old_clean) {
+            preset.group = new_clean.to_string();
+            let _ = save_user_preset(preset);
+        }
+    }
+    Ok(list_preset_folders())
+}
+
+pub fn delete_preset_folder(name: &str) -> Result<Vec<String>, String> {
+    let clean = name.trim();
+    if clean.is_empty() || clean == "My Presets" {
+        return Err("Default folder 'My Presets' cannot be deleted.".to_string());
+    }
+    let folders: Vec<String> = load_folders_manifest()
+        .into_iter()
+        .filter(|f| !f.eq_ignore_ascii_case(clean))
+        .collect();
+    save_folders_manifest(&folders)?;
+
+    // Re-home any presets from the deleted folder safely into "My Presets"
+    for mut preset in list_user_presets() {
+        if preset.group.eq_ignore_ascii_case(clean) {
+            preset.group = "My Presets".to_string();
+            let _ = save_user_preset(preset);
+        }
+    }
+    Ok(list_preset_folders())
+}
+
+pub fn move_preset_to_folder(preset_id: &str, target_folder: &str) -> Result<UserPreset, String> {
+    let clean_folder = target_folder.trim();
+    if clean_folder.is_empty() {
+        return Err("Target folder cannot be empty.".to_string());
+    }
+    let path = preset_file_path(preset_id);
+    let text = fs::read_to_string(&path).map_err(|e| format!("Preset '{}' not found: {}", preset_id, e))?;
+    let mut preset: UserPreset = serde_json::from_str(&text).map_err(|e| format!("Invalid preset: {}", e))?;
+    preset.group = clean_folder.to_string();
+    let _ = create_preset_folder(clean_folder);
+    save_user_preset(preset)
 }
 
 fn sanitize_id(id: &str) -> String {
@@ -44,11 +185,10 @@ pub fn list_user_presets() -> Vec<UserPreset> {
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let p = entry.path();
+            let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.ends_with(".kehys-preset.json") || n.ends_with(".json"))
-                    .unwrap_or(false)
+                && fname != "folders.json"
+                && (fname.ends_with(".kehys-preset.json") || fname.ends_with(".json"))
             {
                 if let Ok(text) = fs::read_to_string(&p) {
                     if let Ok(preset) = serde_json::from_str::<UserPreset>(&text) {
@@ -80,6 +220,8 @@ pub fn save_user_preset(mut preset: UserPreset) -> Result<UserPreset, String> {
     let path = preset_file_path(&preset.id);
     let json = serde_json::to_string_pretty(&preset).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| format!("Failed saving preset: {}", e))?;
+    // Ensure its folder is registered in folders.json
+    let _ = create_preset_folder(&preset.group);
     Ok(preset)
 }
 
@@ -139,5 +281,46 @@ mod tests {
 
         delete_user_preset(&saved.id).unwrap();
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_preset_folder_lifecycle() {
+        let folder_a = format!("TestFolderA_{}", std::process::id());
+        let folder_b = format!("TestFolderB_{}", std::process::id());
+        let id = format!("folder_preset_{}", std::process::id());
+
+        let folders = create_preset_folder(&folder_a).unwrap();
+        assert!(folders.contains(&folder_a));
+
+        let p = UserPreset {
+            id: id.clone(),
+            name: "Folder Test Look".to_string(),
+            group: "My Presets".to_string(),
+            created_at: "".to_string(),
+            patch: serde_json::json!({ "contrast": 15.0 }),
+        };
+        save_user_preset(p).unwrap();
+
+        let moved = move_preset_to_folder(&id, &folder_a).unwrap();
+        assert_eq!(moved.group, folder_a);
+
+        let renamed = rename_preset_folder(&folder_a, &folder_b).unwrap();
+        assert!(renamed.contains(&folder_b));
+        assert!(!renamed.contains(&folder_a));
+        let all = list_user_presets();
+        assert_eq!(
+            all.iter().find(|x| x.id == id).map(|x| x.group.as_str()),
+            Some(folder_b.as_str())
+        );
+
+        let after_del = delete_preset_folder(&folder_b).unwrap();
+        assert!(!after_del.contains(&folder_b));
+        let all2 = list_user_presets();
+        assert_eq!(
+            all2.iter().find(|x| x.id == id).map(|x| x.group.as_str()),
+            Some("My Presets")
+        );
+
+        delete_user_preset(&id).unwrap();
     }
 }

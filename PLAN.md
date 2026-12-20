@@ -6,9 +6,13 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.2` Stability & AI Fix Release!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.3` Left Presets Sidebar, Folders & Hover Preview!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.2` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.3` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.3`:**
+  - **Dedicated Collapsible Left Presets Sidebar (`DevelopPresetsSidebar.tsx`):** Moved Presets to a dedicated Lightroom-style left panel in Develop mode (always visible alongside Develop & Masks on the right, with a 1-click collapse rail).
+  - **Persistent Preset Folders (`presets.rs` + `PresetsPanel.tsx`):** Create, rename, and delete custom preset folders (`folders.json` + `.kehys-preset.json`), drag-and-drop presets directly onto folders, or use the quick Move-to-Folder menu. Built-in Studio Presets are also organized into collapsible category folders.
+  - **Zero-Lag WebGL2 Live Hover Preview (`DevelopViewport.tsx` + Navigator Mini Preview):** Hovering any preset instantly previews the look on BOTH the main Develop viewport (with a floating preview badge) and a live Navigator-style mini preview canvas at the top of the Left Presets panel — without modifying undo history or disk sidecars (with a 1-click Hover toggle).
 - **Completed in `v0.2.2`:**
   - **Fixed Windows `DirectML.dll` `0xc0000005` Crash on AI Denoise (SCUNet):** Configured mandatory DirectML session options (`with_memory_pattern(false)`, `with_parallel_execution(false)`), applied fixed symbolic dimension overrides (`batch=1, height=512, width=512`) with constant 512×512 tile padding, added global ONNX inference serialization + preview dedup lock, and added automatic CPU fallback on GPU runtime errors.
   - **Fixed MobileSAM Click-to-Mask Input Schema:** Updated `run_mobilesam_points` to pass the rank-3 `[H, W, 3]` raw `0..255` tensor expected by `Acly/MobileSAM` with fixed encoder dimension overrides and CPU decoder, verified end-to-end along with SCUNet and BiRefNet Lite.

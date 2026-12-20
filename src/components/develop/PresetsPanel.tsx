@@ -1,24 +1,36 @@
 import React, { useMemo, useState } from 'react';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import {
+  Check,
+  ChevronDown,
+  ChevronRight,
   Download,
+  Folder,
+  FolderInput,
+  FolderOpen,
   FolderPlus,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import {
+  createPresetFolder,
+  deletePresetFolder,
   deleteUserPreset,
   exportUserPreset,
   importUserPreset,
+  movePresetToFolder,
+  renamePresetFolder,
   saveUserPreset,
 } from '../../api/tauri';
-import { BUILTIN_PRESETS } from '../../presets/builtinPresets';
+import { BUILTIN_PRESETS, type PresetDefinition } from '../../presets/builtinPresets';
 import { useAppStore } from '../../store/appStore';
 import type { EditRecipe, UserPreset } from '../../types/edit';
-import { Accordion } from '../ui/Accordion';
 
 type PresetGroupKey =
   | 'basic'
@@ -40,8 +52,6 @@ const GROUP_OPTIONS: { key: PresetGroupKey; label: string }[] = [
   { key: 'effects', label: 'Effects (B&W / Glow / Vignette / Grain)' },
   { key: 'crop', label: 'Crop & Transform' },
 ];
-
-const DEFAULT_GROUPS = ['My Presets', 'Landscape', 'Portrait', 'Film', 'B&W', 'Night', 'Color'];
 
 export function buildSelectivePatch(
   recipe: EditRecipe,
@@ -113,13 +123,24 @@ export const PresetsPanel: React.FC = () => {
   const {
     recipe,
     userPresets,
+    presetFolders,
+    hoverPresetPreview,
     refreshUserPresets,
     applyPresetToSelected,
+    setHoverPresetPreview,
     setStatusMessage,
   } = useAppStore();
 
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
+  const [renameFolderValue, setRenameFolderValue] = useState('');
+  const [movingPresetId, setMovingPresetId] = useState<string | null>(null);
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+
   const [presetName, setPresetName] = useState('');
   const [presetGroup, setPresetGroup] = useState('My Presets');
   const [included, setIncluded] = useState<Record<PresetGroupKey, boolean>>({
@@ -133,35 +154,102 @@ export const PresetsPanel: React.FC = () => {
     crop: false,
   });
 
-  const existingGroups = useMemo(() => {
-    const s = new Set(DEFAULT_GROUPS);
-    userPresets.forEach((p) => p.group && s.add(p.group));
-    return Array.from(s);
-  }, [userPresets]);
+  const allUserFolders = useMemo(() => {
+    const set = new Set<string>(presetFolders.length ? presetFolders : ['My Presets']);
+    userPresets.forEach((p) => {
+      if (p.group?.trim()) set.add(p.group.trim());
+    });
+    return Array.from(set).sort((a, b) => {
+      if (a === 'My Presets') return -1;
+      if (b === 'My Presets') return 1;
+      return a.toLowerCase().localeCompare(b.toLowerCase());
+    });
+  }, [presetFolders, userPresets]);
 
-  const filteredUser = useMemo(() => {
+  const userFolderBuckets = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return userPresets.filter(
-      (p) => !q || p.name.toLowerCase().includes(q) || p.group.toLowerCase().includes(q)
-    );
-  }, [userPresets, query]);
+    return allUserFolders
+      .map((folder) => {
+        const items = userPresets.filter(
+          (p) =>
+            (p.group || 'My Presets').toLowerCase() === folder.toLowerCase() &&
+            (!q ||
+              p.name.toLowerCase().includes(q) ||
+              folder.toLowerCase().includes(q))
+        );
+        return { folder, items };
+      })
+      .filter(({ folder, items }) => !q || items.length > 0 || folder.toLowerCase().includes(q));
+  }, [allUserFolders, userPresets, query]);
 
-  const groupedUser = useMemo(() => {
-    const map = new Map<string, UserPreset[]>();
-    for (const p of filteredUser) {
-      const g = p.group || 'My Presets';
-      if (!map.has(g)) map.set(g, []);
-      map.get(g)!.push(p);
+  const builtinFolderBuckets = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const map = new Map<string, PresetDefinition[]>();
+    for (const p of BUILTIN_PRESETS) {
+      if (q && !p.name.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) {
+        continue;
+      }
+      if (!map.has(p.category)) map.set(p.category, []);
+      map.get(p.category)!.push(p);
     }
     return Array.from(map.entries());
-  }, [filteredUser]);
-
-  const filteredBuiltin = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return BUILTIN_PRESETS.filter(
-      (p) => !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q)
-    );
   }, [query]);
+
+  const toggleFolder = (key: string) => {
+    setCollapsedFolders((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleCreateFolder = async () => {
+    const name = newFolderName.trim();
+    if (!name) return;
+    try {
+      await createPresetFolder(name);
+      await refreshUserPresets();
+      setPresetGroup(name);
+      setNewFolderName('');
+      setCreatingFolder(false);
+      setStatusMessage(`Created preset folder "${name}".`);
+    } catch (err) {
+      setStatusMessage(`Create folder failed: ${String(err)}`);
+    }
+  };
+
+  const handleCommitRenameFolder = async (oldName: string) => {
+    const next = renameFolderValue.trim();
+    if (!next || next === oldName) {
+      setRenamingFolder(null);
+      return;
+    }
+    try {
+      await renamePresetFolder(oldName, next);
+      await refreshUserPresets();
+      setRenamingFolder(null);
+      setStatusMessage(`Renamed preset folder "${oldName}" to "${next}".`);
+    } catch (err) {
+      setStatusMessage(`Rename folder failed: ${String(err)}`);
+    }
+  };
+
+  const handleDeleteFolder = async (folder: string) => {
+    try {
+      await deletePresetFolder(folder);
+      await refreshUserPresets();
+      setStatusMessage(`Deleted folder "${folder}" (presets moved to My Presets).`);
+    } catch (err) {
+      setStatusMessage(`Delete folder failed: ${String(err)}`);
+    }
+  };
+
+  const handleMovePreset = async (presetId: string, targetFolder: string) => {
+    try {
+      await movePresetToFolder(presetId, targetFolder);
+      await refreshUserPresets();
+      setMovingPresetId(null);
+      setStatusMessage(`Moved preset into folder "${targetFolder}".`);
+    } catch (err) {
+      setStatusMessage(`Move preset failed: ${String(err)}`);
+    }
+  };
 
   const handleSaveNew = async () => {
     const name = presetName.trim();
@@ -179,7 +267,7 @@ export const PresetsPanel: React.FC = () => {
       await refreshUserPresets();
       setPresetName('');
       setCreating(false);
-      setStatusMessage(`Saved preset "${name}" to disk (.kehys-preset.json).`);
+      setStatusMessage(`Saved preset "${name}" in "${presetGroup.trim() || 'My Presets'}".`);
     } catch (err) {
       setStatusMessage(`Save preset failed: ${String(err)}`);
     }
@@ -198,6 +286,7 @@ export const PresetsPanel: React.FC = () => {
 
   const handleDelete = async (preset: UserPreset) => {
     try {
+      setHoverPresetPreview(null);
       await deleteUserPreset(preset.id);
       await refreshUserPresets();
       setStatusMessage(`Deleted preset "${preset.name}".`);
@@ -242,48 +331,120 @@ export const PresetsPanel: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column' }}>
-      {/* Action Bar: Save New + Import + Search */}
-      <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 7, borderBottom: '1px solid var(--border-subtle)' }}>
-        <div style={{ display: 'flex', gap: 5 }}>
+    <div
+      style={{ display: 'flex', flexDirection: 'column' }}
+      onMouseLeave={() => setHoverPresetPreview(null)}
+    >
+      {/* Action Bar: Save Preset + New Folder + Import + Search */}
+      <div
+        style={{
+          padding: 8,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+          borderBottom: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div style={{ display: 'flex', gap: 4 }}>
           <button
             className="btn btn-primary"
-            style={{ flex: 1, justifyContent: 'center' }}
-            onClick={() => setCreating(!creating)}
+            style={{ flex: 1, justifyContent: 'center', padding: '4px 7px', fontSize: 10.5 }}
+            onClick={() => {
+              setCreating(!creating);
+              setCreatingFolder(false);
+            }}
+            title="Save current edits as a reusable preset"
           >
-            <Plus size={12} /> {creating ? 'Close Save Form' : 'Save Current as Preset'}
+            <Plus size={12} /> {creating ? 'Close' : 'Save Preset'}
           </button>
-          <button className="btn" onClick={handleImport} title="Import .kehys-preset.json file(s)">
-            <Upload size={12} /> Import
+          <button
+            className={`btn ${creatingFolder ? 'btn-active' : ''}`}
+            style={{ padding: '4px 7px', fontSize: 10.5 }}
+            onClick={() => {
+              setCreatingFolder(!creatingFolder);
+              setCreating(false);
+            }}
+            title="Create a new preset folder"
+          >
+            <FolderPlus size={12} />
+          </button>
+          <button
+            className="btn"
+            style={{ padding: '4px 7px', fontSize: 10.5 }}
+            onClick={handleImport}
+            title="Import .kehys-preset.json file(s)"
+          >
+            <Upload size={12} />
           </button>
         </div>
 
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-          <Search size={12} style={{ position: 'absolute', left: 7, color: 'var(--text-3)' }} />
+          <Search size={11} style={{ position: 'absolute', left: 7, color: 'var(--text-3)' }} />
           <input
             className="dark-input"
-            style={{ width: '100%', paddingLeft: 24 }}
-            placeholder="Search presets…"
+            style={{ width: '100%', paddingLeft: 23, fontSize: 11 }}
+            placeholder="Search presets & folders…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
 
-        {/* Save New Preset Drawer (Selective Parameter Checkboxes!) */}
+        {/* Inline New Folder Creator */}
+        {creatingFolder && (
+          <div
+            style={{
+              background: '#1c1c1c',
+              border: '1px solid var(--accent)',
+              borderRadius: 5,
+              padding: 7,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>
+              New Preset Folder
+            </div>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <input
+                className="dark-input"
+                style={{ flex: 1, fontSize: 11 }}
+                placeholder="e.g. Weddings, Film, Winter…"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newFolderName.trim()) handleCreateFolder();
+                  if (e.key === 'Escape') setCreatingFolder(false);
+                }}
+                autoFocus
+              />
+              <button
+                className="btn btn-primary"
+                style={{ padding: '3px 8px' }}
+                disabled={!newFolderName.trim()}
+                onClick={handleCreateFolder}
+              >
+                Add
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Save New Preset Drawer */}
         {creating && (
           <div
             style={{
               background: '#1c1c1c',
               border: '1px solid var(--accent)',
               borderRadius: 6,
-              padding: 9,
+              padding: 8,
               display: 'flex',
               flexDirection: 'column',
-              gap: 7,
+              gap: 6,
             }}
           >
-            <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>
-              New Develop Preset (.kehys-preset.json)
+            <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>
+              Save Develop Preset
             </div>
             <input
               className="dark-input"
@@ -296,20 +457,21 @@ export const PresetsPanel: React.FC = () => {
               autoFocus
             />
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <FolderPlus size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
-              <input
-                className="dark-input"
-                list="kehys-preset-groups"
+              <Folder size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+              <select
+                className="dark-select"
                 style={{ flex: 1 }}
-                value={presetGroup}
-                onChange={(e) => setPresetGroup(e.target.value)}
-                placeholder="Group / Category"
-              />
-              <datalist id="kehys-preset-groups">
-                {existingGroups.map((g) => (
-                  <option key={g} value={g} />
+                value={allUserFolders.includes(presetGroup) ? presetGroup : '__custom__'}
+                onChange={(e) => {
+                  if (e.target.value !== '__custom__') setPresetGroup(e.target.value);
+                }}
+              >
+                {allUserFolders.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </div>
 
             <div style={{ fontSize: 10, color: 'var(--text-2)', marginTop: 2 }}>
@@ -319,7 +481,7 @@ export const PresetsPanel: React.FC = () => {
               {GROUP_OPTIONS.map((opt) => (
                 <label
                   key={opt.key}
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-1)', cursor: 'pointer' }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, color: 'var(--text-1)', cursor: 'pointer' }}
                 >
                   <input
                     type="checkbox"
@@ -336,81 +498,308 @@ export const PresetsPanel: React.FC = () => {
                 Cancel
               </button>
               <button className="btn btn-primary" disabled={!presetName.trim()} onClick={handleSaveNew}>
-                Save Preset
+                Save
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* User Saved Presets (Grouped) */}
-      {groupedUser.length === 0 ? (
-        <div style={{ padding: '10px 12px', fontSize: 11, color: 'var(--text-3)', borderBottom: '1px solid var(--border-subtle)' }}>
-          No custom presets saved yet. Click <strong>Save Current as Preset</strong> above to save your looks to disk.
-        </div>
-      ) : (
-        groupedUser.map(([group, items]) => (
-          <Accordion key={group} title={`${group} (${items.length})`} defaultOpen>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {items.map((p) => (
-                <div
-                  key={p.id}
-                  className="preset-row"
-                  onClick={() => applyPresetToSelected(p.patch, p.name, false)}
-                  title={`Apply "${p.name}" (${Object.keys(p.patch).length} parameters)`}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {p.name}
-                  </span>
-                  <div className="preset-row-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ padding: 2 }}
-                      title="Update preset with current edits"
-                      onClick={() => handleUpdateExisting(p)}
-                    >
-                      <RefreshCw size={11} />
-                    </button>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ padding: 2 }}
-                      title="Export .kehys-preset.json file"
-                      onClick={() => handleExport(p)}
-                    >
-                      <Download size={11} />
-                    </button>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ padding: 2, color: 'var(--danger)' }}
-                      title="Delete preset"
-                      onClick={() => handleDelete(p)}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Accordion>
-        ))
-      )}
+      {/* USER PRESET FOLDERS */}
+      <div className="preset-section-label">
+        <span>My Folders</span>
+        <span style={{ fontSize: 9.5, color: 'var(--text-3)', fontWeight: 400 }}>
+          Drag presets onto folders
+        </span>
+      </div>
 
-      {/* Built-in Studio Presets */}
-      <Accordion title={`Studio Built-in (${filteredBuiltin.length})`} defaultOpen>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {filteredBuiltin.map((p) => (
-            <button
-              key={p.id}
-              className="btn"
-              style={{ justifyContent: 'space-between' }}
-              onClick={() => applyPresetToSelected(p.patch, p.name, true)}
-            >
-              <span>{p.name}</span>
-              <span style={{ fontSize: 10, color: 'var(--text-3)' }}>{p.category}</span>
-            </button>
-          ))}
-        </div>
-      </Accordion>
+      {userFolderBuckets.map(({ folder, items }) => {
+        const key = `user:${folder}`;
+        const isOpen = !collapsedFolders[key];
+        const isDefault = folder === 'My Presets';
+        const isRenaming = renamingFolder === folder;
+        const isDropTarget = dragOverFolder === folder;
+
+        return (
+          <div
+            key={key}
+            className={`preset-folder-block ${isDropTarget ? 'drop-target' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (dragOverFolder !== folder) setDragOverFolder(folder);
+            }}
+            onDragLeave={() => {
+              if (dragOverFolder === folder) setDragOverFolder(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOverFolder(null);
+              const presetId = e.dataTransfer.getData('text/kehys-preset-id');
+              if (presetId) {
+                handleMovePreset(presetId, folder);
+              }
+            }}
+          >
+            <div className="preset-folder-head" onClick={() => !isRenaming && toggleFolder(key)}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flex: 1 }}>
+                {isOpen ? (
+                  <ChevronDown size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                ) : (
+                  <ChevronRight size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                )}
+                {isOpen ? (
+                  <FolderOpen size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                ) : (
+                  <Folder size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                )}
+                {isRenaming ? (
+                  <input
+                    className="dark-input"
+                    style={{ flex: 1, padding: '1px 5px', fontSize: 11 }}
+                    value={renameFolderValue}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setRenameFolderValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleCommitRenameFolder(folder);
+                      if (e.key === 'Escape') setRenamingFolder(null);
+                    }}
+                    autoFocus
+                  />
+                ) : (
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {folder}
+                  </span>
+                )}
+              </div>
+
+              <div className="preset-folder-actions" onClick={(e) => e.stopPropagation()}>
+                {isRenaming ? (
+                  <>
+                    <button
+                      className="btn btn-ghost"
+                      style={{ padding: 2, color: 'var(--ok)' }}
+                      onClick={() => handleCommitRenameFolder(folder)}
+                      title="Save folder name"
+                    >
+                      <Check size={11} />
+                    </button>
+                    <button
+                      className="btn btn-ghost"
+                      style={{ padding: 2 }}
+                      onClick={() => setRenamingFolder(null)}
+                      title="Cancel"
+                    >
+                      <X size={11} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {!isDefault && (
+                      <>
+                        <button
+                          className="btn btn-ghost preset-folder-hover-btn"
+                          style={{ padding: 2 }}
+                          title="Rename folder"
+                          onClick={() => {
+                            setRenamingFolder(folder);
+                            setRenameFolderValue(folder);
+                          }}
+                        >
+                          <Pencil size={10} />
+                        </button>
+                        <button
+                          className="btn btn-ghost preset-folder-hover-btn"
+                          style={{ padding: 2, color: 'var(--danger)' }}
+                          title="Delete folder (presets safely moved to My Presets)"
+                          onClick={() => handleDeleteFolder(folder)}
+                        >
+                          <Trash2 size={10} />
+                        </button>
+                      </>
+                    )}
+                    <span className="preset-folder-count">{items.length}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {isOpen && (
+              <div
+                className="preset-folder-list"
+                onMouseLeave={() => setHoverPresetPreview(null)}
+              >
+                {items.length === 0 ? (
+                  <div style={{ fontSize: 10, color: 'var(--text-3)', padding: '3px 6px 5px 18px', fontStyle: 'italic' }}>
+                    Empty folder — save or drag a preset here
+                  </div>
+                ) : (
+                  items.map((p) => {
+                    const isPreviewing = hoverPresetPreview?.name === p.name;
+                    const isMoving = movingPresetId === p.id;
+                    return (
+                      <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <div
+                          className={`preset-row ${isPreviewing ? 'previewing' : ''}`}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData('text/kehys-preset-id', p.id);
+                            e.dataTransfer.effectAllowed = 'move';
+                          }}
+                          onMouseEnter={() =>
+                            setHoverPresetPreview({
+                              name: p.name,
+                              patch: p.patch,
+                              resetBeforeApply: false,
+                            })
+                          }
+                          onClick={() => applyPresetToSelected(p.patch, p.name, false)}
+                          title={`Hover to preview • Click to apply "${p.name}"`}
+                        >
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {p.name}
+                          </span>
+                          <div className="preset-row-actions" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              className="btn btn-ghost"
+                              style={{ padding: 2 }}
+                              title="Move to another folder"
+                              onClick={() => setMovingPresetId(isMoving ? null : p.id)}
+                            >
+                              <FolderInput size={10.5} />
+                            </button>
+                            <button
+                              className="btn btn-ghost"
+                              style={{ padding: 2 }}
+                              title="Update preset with current edits"
+                              onClick={() => handleUpdateExisting(p)}
+                            >
+                              <RefreshCw size={10.5} />
+                            </button>
+                            <button
+                              className="btn btn-ghost"
+                              style={{ padding: 2 }}
+                              title="Export .kehys-preset.json file"
+                              onClick={() => handleExport(p)}
+                            >
+                              <Download size={10.5} />
+                            </button>
+                            <button
+                              className="btn btn-ghost"
+                              style={{ padding: 2, color: 'var(--danger)' }}
+                              title="Delete preset"
+                              onClick={() => handleDelete(p)}
+                            >
+                              <Trash2 size={10.5} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isMoving && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '3px 6px',
+                              background: '#171717',
+                              border: '1px solid var(--border)',
+                              borderRadius: 4,
+                            }}
+                          >
+                            <span style={{ fontSize: 10, color: 'var(--text-3)' }}>Move to:</span>
+                            <select
+                              className="dark-select"
+                              style={{ flex: 1, fontSize: 10.5, padding: '2px 4px' }}
+                              value={p.group || 'My Presets'}
+                              onChange={(e) => handleMovePreset(p.id, e.target.value)}
+                            >
+                              {allUserFolders.map((f) => (
+                                <option key={f} value={f}>
+                                  {f}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              className="btn btn-ghost"
+                              style={{ padding: 2 }}
+                              onClick={() => setMovingPresetId(null)}
+                            >
+                              <X size={10} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {/* BUILT-IN STUDIO PRESETS (Organized by Category Folders) */}
+      <div className="preset-section-label" style={{ marginTop: 4 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <Sparkles size={10} style={{ color: 'var(--accent)' }} /> Studio Presets
+        </span>
+        <span className="preset-folder-count">{BUILTIN_PRESETS.length}</span>
+      </div>
+
+      {builtinFolderBuckets.map(([category, items]) => {
+        const key = `builtin:${category}`;
+        const isOpen = !collapsedFolders[key];
+        return (
+          <div key={key} className="preset-folder-block">
+            <div className="preset-folder-head" onClick={() => toggleFolder(key)}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flex: 1 }}>
+                {isOpen ? (
+                  <ChevronDown size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                ) : (
+                  <ChevronRight size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                )}
+                {isOpen ? (
+                  <FolderOpen size={12} style={{ color: 'var(--text-2)', flexShrink: 0 }} />
+                ) : (
+                  <Folder size={12} style={{ color: 'var(--text-2)', flexShrink: 0 }} />
+                )}
+                <span>{category}</span>
+              </div>
+              <span className="preset-folder-count">{items.length}</span>
+            </div>
+
+            {isOpen && (
+              <div
+                className="preset-folder-list"
+                onMouseLeave={() => setHoverPresetPreview(null)}
+              >
+                {items.map((p) => {
+                  const isPreviewing = hoverPresetPreview?.name === p.name;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`preset-row ${isPreviewing ? 'previewing' : ''}`}
+                      onMouseEnter={() =>
+                        setHoverPresetPreview({
+                          name: p.name,
+                          patch: p.patch,
+                          resetBeforeApply: true,
+                        })
+                      }
+                      onClick={() => applyPresetToSelected(p.patch, p.name, true)}
+                      title={`Hover to preview • Click to apply "${p.name}"`}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {p.name}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 };

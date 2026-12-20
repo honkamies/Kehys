@@ -66,6 +66,8 @@ export const DevelopViewport: React.FC = () => {
     stepPhoto,
     maskRefreshNonce,
     bumpMaskRefresh,
+    hoverPresetPreview,
+    presetsSidebarOpen,
     setStatusMessage,
   } = useAppStore();
 
@@ -252,15 +254,16 @@ export const DevelopViewport: React.FC = () => {
     }
   }, [activePath, recipe.masks, maskRefreshNonce]);
 
-  // Render WebGL2 frame whenever recipe or viewport state updates
+  // Render WebGL2 frame whenever recipe, hover preset preview, or viewport state updates
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
+    const effectiveRecipe = hoverPresetPreview ? hoverPresetPreview.recipe : recipe;
     const now = performance.now();
     const shouldHist = now - lastHistTime.current > 65;
     if (shouldHist) lastHistTime.current = now;
 
-    const hist = engine.render(recipe, {
+    const hist = engine.render(effectiveRecipe, {
       activeMaskId,
       showMaskOverlay,
       showClipping,
@@ -270,9 +273,39 @@ export const DevelopViewport: React.FC = () => {
       computeHistogram: shouldHist,
     });
     if (hist) setHistogram(hist);
+
+    // Mirror the live WebGL2 output into the Left Presets Navigator mini-preview canvas (~0.15ms)
+    const srcCanvas = canvasRef.current;
+    const miniCanvas = document.getElementById('kehys-preset-mini-canvas') as HTMLCanvasElement | null;
+    if (srcCanvas && miniCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
+      const mctx = miniCanvas.getContext('2d');
+      if (mctx) {
+        const mw = miniCanvas.width;
+        const mh = miniCanvas.height;
+        mctx.fillStyle = '#101010';
+        mctx.fillRect(0, 0, mw, mh);
+        const sAspect = srcCanvas.width / srcCanvas.height;
+        const dAspect = mw / mh;
+        let dw = mw;
+        let dh = mh;
+        let dx = 0;
+        let dy = 0;
+        if (sAspect > dAspect) {
+          dh = Math.round(mw / sAspect);
+          dy = Math.round((mh - dh) / 2);
+        } else {
+          dw = Math.round(mh * sAspect);
+          dx = Math.round((mw - dw) / 2);
+        }
+        mctx.drawImage(srcCanvas, dx, dy, dw, dh);
+      }
+    }
+
     requestAnimationFrame(syncCanvasBox);
   }, [
     recipe,
+    hoverPresetPreview,
+    presetsSidebarOpen,
     imgVersion,
     activeMaskId,
     showMaskOverlay,
@@ -925,6 +958,15 @@ export const DevelopViewport: React.FC = () => {
             }}
           >
             Developing RAW / Preview…
+          </div>
+        )}
+
+        {/* Live Preset Hover Preview Pill Badge */}
+        {hoverPresetPreview && !loadingImg && (
+          <div className="preset-hover-badge">
+            <span className="preset-hover-dot" />
+            <span>Previewing Preset: <strong>{hoverPresetPreview.name}</strong></span>
+            <span style={{ opacity: 0.65, fontSize: 10 }}>(Click to apply)</span>
           </div>
         )}
 

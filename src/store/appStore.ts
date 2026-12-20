@@ -5,6 +5,7 @@ import {
   countFolderItems,
   getQuickRoots,
   listAiModels,
+  listPresetFolders,
   listUserPresets,
   loadRecipe,
   readPhotoExif,
@@ -115,6 +116,10 @@ interface AppState {
   // AI & Modals & Presets
   aiModels: AiModelInfo[];
   userPresets: UserPreset[];
+  presetFolders: string[];
+  hoverPresetPreview: { name: string; recipe: EditRecipe } | null;
+  presetHoverPreviewEnabled: boolean;
+  presetsSidebarOpen: boolean;
   aiModelsModalOpen: boolean;
   exportModalOpen: boolean;
   statusMessage: string;
@@ -133,6 +138,11 @@ interface AppState {
   jumpPhotoEdge: (edge: 'first' | 'last') => Promise<void>;
   applyPresetToSelected: (patch: Partial<EditRecipe>, label: string, resetBeforeApply?: boolean) => Promise<void>;
   refreshUserPresets: () => Promise<void>;
+  setHoverPresetPreview: (
+    preview: { name: string; patch: Partial<EditRecipe>; resetBeforeApply?: boolean } | null
+  ) => void;
+  setPresetHoverPreviewEnabled: (enabled: boolean) => void;
+  setPresetsSidebarOpen: (open: boolean) => void;
 
   updateRecipe: (updater: (r: EditRecipe) => EditRecipe, pushHistory?: boolean) => void;
   patchRecipe: (patch: Partial<EditRecipe>, pushHistory?: boolean) => void;
@@ -236,6 +246,22 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   aiModels: [],
   userPresets: [],
+  presetFolders: ['My Presets'],
+  hoverPresetPreview: null,
+  presetHoverPreviewEnabled: (() => {
+    try {
+      return localStorage.getItem('kehys_preset_hover_preview_v1') !== '0';
+    } catch {
+      return true;
+    }
+  })(),
+  presetsSidebarOpen: (() => {
+    try {
+      return localStorage.getItem('kehys_presets_sidebar_open_v1') !== '0';
+    } catch {
+      return true;
+    }
+  })(),
   aiModelsModalOpen: false,
   exportModalOpen: false,
   statusMessage: 'Ready — No catalog required. Browse any folder directly.',
@@ -279,12 +305,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     try {
-      const [roots, models, diskPresets] = await Promise.all([
+      const [roots, models, diskPresets, diskFolders] = await Promise.all([
         getQuickRoots(),
         listAiModels(),
         listUserPresets().catch(() => [] as UserPreset[]),
+        listPresetFolders().catch(() => ['My Presets']),
       ]);
-      set({ quickRoots: roots, aiModels: models, userPresets: diskPresets });
+      set({
+        quickRoots: roots,
+        aiModels: models,
+        userPresets: diskPresets,
+        presetFolders: diskFolders.length ? diskFolders : ['My Presets'],
+      });
 
       // Load photo counts asynchronously for quick roots + favorites (non-recursive)
       const countTargets = [
@@ -304,7 +336,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  setModule: (m) => set({ module: m }),
+  setModule: (m) => set({ module: m, hoverPresetPreview: null }),
 
   toggleFavoriteFolder: (node) => {
     const cur = get().favoriteFolders;
@@ -489,11 +521,71 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshUserPresets: async () => {
     try {
-      const list = await listUserPresets();
-      set({ userPresets: list });
+      const [list, folders] = await Promise.all([listUserPresets(), listPresetFolders()]);
+      set({
+        userPresets: list,
+        presetFolders: folders.length ? folders : ['My Presets'],
+      });
     } catch {
       // ignore
     }
+  },
+
+  setHoverPresetPreview: (preview) => {
+    if (!preview) {
+      if (get().hoverPresetPreview !== null) {
+        set({ hoverPresetPreview: null });
+      }
+      return;
+    }
+    if (!get().presetHoverPreviewEnabled) return;
+    const existing = get().recipe;
+    const base = preview.resetBeforeApply
+      ? {
+          ...createDefaultRecipe(),
+          rating: existing.rating,
+          flag: existing.flag,
+          colorLabel: existing.colorLabel,
+          tags: existing.tags,
+          crop: existing.crop,
+          masks: existing.masks,
+          aiDenoiseEnabled: existing.aiDenoiseEnabled,
+          aiDenoiseModel: existing.aiDenoiseModel,
+          aiDenoiseStrength: existing.aiDenoiseStrength,
+        }
+      : structuredClone(existing);
+    const merged: EditRecipe = {
+      ...base,
+      ...structuredClone(preview.patch),
+      // Keep organization, masks, crop, and loaded AI denoise texture untouched during fast hover preview
+      rating: existing.rating,
+      flag: existing.flag,
+      colorLabel: existing.colorLabel,
+      tags: existing.tags,
+      masks: existing.masks,
+      crop: existing.crop,
+      aiDenoiseEnabled: existing.aiDenoiseEnabled,
+      aiDenoiseModel: existing.aiDenoiseModel,
+    };
+    set({ hoverPresetPreview: { name: preview.name, recipe: merged } });
+  },
+
+  setPresetHoverPreviewEnabled: (enabled) => {
+    try {
+      localStorage.setItem('kehys_preset_hover_preview_v1', enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ presetHoverPreviewEnabled: enabled, hoverPresetPreview: enabled ? get().hoverPresetPreview : null });
+  },
+
+  setPresetsSidebarOpen: (open) => {
+    try {
+      localStorage.setItem('kehys_presets_sidebar_open_v1', open ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ presetsSidebarOpen: open });
   },
 
   applyPresetToSelected: async (patch, label, resetBeforeApply = false) => {
@@ -528,6 +620,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (targets.length === 1 && targets[0] === activePath) {
       const next = applyTo(recipe);
+      set({ hoverPresetPreview: null });
       get().updateRecipe(() => next, true);
       set({ statusMessage: `Applied preset "${label}".` });
       return;
