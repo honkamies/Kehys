@@ -1,6 +1,6 @@
 [package]
 name = "kehys-raw"
-version = "0.2.0"
+version = "0.2.1"
 description = "Kehys RAW - Catalog-Free Photo Browser, Editor & Exporter"
 authors = ["Kehys"]
 edition = "2021"
