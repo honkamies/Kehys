@@ -47,7 +47,7 @@ const HSL_BANDS: { id: HslBand; label: string; color: string }[] = [
   { id: 'magenta', label: 'Magenta', color: '#ec4899' },
 ];
 
-const DEV_FAV_KEY = 'luminary_develop_favorites_v1';
+const DEV_FAV_KEY = 'kehys_develop_favorites_v1';
 const DEFAULT_DEV_FAVORITES = [
   'exposure',
   'contrast',

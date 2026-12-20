@@ -1,12 +1,12 @@
 [package]
-name = "luminary-raw"
+name = "kehys-raw"
 version = "0.2.0"
 description = "Kehys RAW - Catalog-Free Photo Browser, Editor & Exporter"
 authors = ["Kehys"]
 edition = "2021"
 
 [lib]
-name = "luminary_raw_lib"
+name = "kehys_raw_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

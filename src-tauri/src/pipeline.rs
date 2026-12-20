@@ -910,7 +910,7 @@ mod tests {
 
     #[test]
     fn test_sidecar_pipeline_and_multi_format_export() {
-        let tmp = std::env::temp_dir().join(format!("luminary_test_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("kehys_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
 
@@ -984,7 +984,7 @@ mod tests {
                 output_sharpen: "screen".to_string(),
                 color_space: "srgb".to_string(),
                 keep_metadata: true,
-                watermark_text: "LUMINARY".to_string(),
+                watermark_text: "KEHYS".to_string(),
                 watermark_position: "bottom_right".to_string(),
                 watermark_opacity: 70.0,
                 watermark_size: 14,

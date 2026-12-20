@@ -87,7 +87,7 @@ One-click downloads from public Hugging Face repositories with live MB/s progres
 
 | Layer | Technology | Responsibility |
 | :--- | :--- | :--- |
-| **Native Host & Engine** | **Rust** + **Tauri v2** | Direct OS filesystem, RAW decoding, multi-core `rayon` thumbnail/export workers, custom async `luminary://` streaming protocol, `.kehys.json` sidecar I/O |
+| **Native Host & Engine** | **Rust** + **Tauri v2** | Direct OS filesystem, RAW decoding, multi-core `rayon` thumbnail/export workers, custom async `kehys://` streaming protocol, `.kehys.json` sidecar I/O |
 | **RAW Decoding & EXIF** | `rawler 0.8` + `kamadak-exif` + fast 3.5 MB JPEG header scanner | Supports `.CR2`, `.CR3`, `.NEF`, `.NRW`, `.ARW`, `.DNG`, `.RAF`, `.ORF`, `.RW2`, `.PEF`, `.SRW`, `.3FR`, `.IIQ`, plus `.JPG`, `.PNG`, `.TIF`, `.WEBP`, `.BMP` |
 | **Local AI Inference** | `ort 2.0` (ONNX Runtime) + `ndarray` | Hardware-accelerated **DirectML** (Windows DX12), **CoreML** (macOS Apple Silicon), and CPU fallback |
 | **Live Viewport** | **WebGL2** (3-pass ping-pong GLSL ES 3.00 shaders) | 60 FPS Develop rendering, 1D Curve LUT texture, live multi-layer mask compositing, histogram readback |

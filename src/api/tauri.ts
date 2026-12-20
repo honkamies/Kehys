@@ -178,8 +178,8 @@ const DEMO_MODELS: AiModelInfo[] = [
 
 /**
  * Cross-platform Tauri v2 custom protocol URL:
- * - Windows WebView2: `http://luminary.localhost/<route>?<query>`
- * - macOS / Linux WebKit: `luminary://localhost/<route>?<query>`
+ * - Windows WebView2: `http://kehys.localhost/<route>?<query>`
+ * - macOS / Linux WebKit: `kehys://localhost/<route>?<query>`
  */
 export function buildMediaUrl(
   route: 'thumb' | 'preview' | 'denoise' | 'mask',
@@ -193,7 +193,7 @@ export function buildMediaUrl(
     .join('&');
   const isWindows =
     typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent || navigator.platform || '');
-  const origin = isWindows ? 'http://luminary.localhost' : 'luminary://localhost';
+  const origin = isWindows ? 'http://kehys.localhost' : 'kehys://localhost';
   return `${origin}/${route}?${qs}`;
 }
 

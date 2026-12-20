@@ -285,7 +285,7 @@ fn parse_query_params(query: &str) -> HashMap<String, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .register_asynchronous_uri_scheme_protocol("luminary", |_ctx, request, responder| {
+        .register_asynchronous_uri_scheme_protocol("kehys", |_ctx, request, responder| {
             let uri = request.uri().clone();
             rayon::spawn(move || {
                 let path_route = uri.path().trim_matches('/');
@@ -388,7 +388,7 @@ pub fn run() {
                     }
                     _ => Response::builder()
                         .status(StatusCode::BAD_REQUEST)
-                        .body(b"Unknown luminary route".to_vec())
+                        .body(b"Unknown kehys route".to_vec())
                         .unwrap(),
                 };
                 responder.respond(response);

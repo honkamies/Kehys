@@ -10,12 +10,6 @@ pub fn sidecar_path_for(photo_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-fn legacy_sidecar_path_for(photo_path: &Path) -> PathBuf {
-    let mut os = photo_path.as_os_str().to_os_string();
-    os.push(".luminary.json");
-    PathBuf::from(os)
-}
-
 /// Hidden sibling directory storing rasterized/AI grayscale mask PNGs so they travel with the folder.
 pub fn mask_dir_for(photo_path: &Path) -> PathBuf {
     let parent = photo_path.parent().unwrap_or_else(|| Path::new("."));
@@ -35,22 +29,15 @@ pub fn mask_file_path(photo_path: &Path, mask_id: &str) -> PathBuf {
 }
 
 pub fn has_sidecar(photo_path: &Path) -> bool {
-    sidecar_path_for(photo_path).is_file() || legacy_sidecar_path_for(photo_path).is_file()
+    sidecar_path_for(photo_path).is_file()
 }
 
 pub fn load_recipe(photo_path: &Path) -> EditRecipe {
     let sp = sidecar_path_for(photo_path);
-    let target = if sp.is_file() {
-        sp
-    } else {
-        let legacy = legacy_sidecar_path_for(photo_path);
-        if legacy.is_file() {
-            legacy
-        } else {
-            return EditRecipe::default();
-        }
-    };
-    match fs::read_to_string(&target) {
+    if !sp.is_file() {
+        return EditRecipe::default();
+    }
+    match fs::read_to_string(&sp) {
         Ok(text) => serde_json::from_str::<EditRecipe>(&text).unwrap_or_default(),
         Err(_) => EditRecipe::default(),
     }

@@ -10,7 +10,6 @@ import {
   readPhotoExif,
   resetRecipe,
   saveRecipe,
-  saveUserPreset,
   scanFolder,
   startFolderThumbs,
 } from '../api/tauri';
@@ -58,7 +57,7 @@ export interface ThumbProgress {
   active: boolean;
 }
 
-const FAV_STORAGE_KEY = 'luminary_favorite_folders_v1';
+const FAV_STORAGE_KEY = 'kehys_favorite_folders_v1';
 
 function loadSavedFavorites(): FolderNode[] {
   try {
@@ -285,32 +284,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         listAiModels(),
         listUserPresets().catch(() => [] as UserPreset[]),
       ]);
-      // Auto-migrate any legacy localStorage presets into real .kehys-preset.json files once
-      let finalPresets = diskPresets;
-      try {
-        const legacyRaw = localStorage.getItem('luminary_custom_presets');
-        if (legacyRaw) {
-          const legacyArr = JSON.parse(legacyRaw);
-          if (Array.isArray(legacyArr) && legacyArr.length > 0) {
-            for (const lp of legacyArr) {
-              if (lp && lp.id && lp.name && lp.patch && !diskPresets.some((d) => d.id === lp.id)) {
-                const saved = await saveUserPreset({
-                  id: lp.id,
-                  name: lp.name,
-                  group: lp.category || 'My Presets',
-                  createdAt: '',
-                  patch: lp.patch,
-                });
-                finalPresets = [...finalPresets, saved];
-              }
-            }
-            localStorage.removeItem('luminary_custom_presets');
-          }
-        }
-      } catch {
-        // ignore migration error
-      }
-      set({ quickRoots: roots, aiModels: models, userPresets: finalPresets });
+      set({ quickRoots: roots, aiModels: models, userPresets: diskPresets });
 
       // Load photo counts asynchronously for quick roots + favorites (non-recursive)
       const countTargets = [

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Luminary RAW",
+  "description": "Default capabilities for Kehys RAW",
   "windows": ["main"],
   "permissions": [
     "core:default",

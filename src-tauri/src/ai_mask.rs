@@ -380,7 +380,7 @@ fn heuristic_click_mask(img: &DynamicImage, points: &[SamPoint]) -> GrayImage {
     GrayImage::from_raw(w, h, refined).unwrap()
 }
 
-/// Compute an AI mask and persist it as a non-destructive PNG inside `.luminary-masks/` alongside the photo.
+/// Compute an AI mask and persist it as a non-destructive PNG inside `.kehys-masks/` alongside the photo.
 pub fn generate_ai_mask(
     photo_path: &Path,
     mask_id: &str,
