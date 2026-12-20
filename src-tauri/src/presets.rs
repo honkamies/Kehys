@@ -22,9 +22,22 @@ struct FoldersManifest {
     folders: Vec<String>,
 }
 
-pub fn presets_root_dir() -> PathBuf {
+#[cfg(test)]
+thread_local! {
+    static TEST_ROOT_OVERRIDE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+fn kehys_data_root() -> PathBuf {
+    #[cfg(test)]
+    if let Some(p) = TEST_ROOT_OVERRIDE.with(|c| c.borrow().clone()) {
+        return p;
+    }
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("KehysRAW").join("presets")
+    base.join("KehysRAW")
+}
+
+pub fn presets_root_dir() -> PathBuf {
+    kehys_data_root().join("presets")
 }
 
 fn folders_manifest_path() -> PathBuf {
@@ -264,8 +277,7 @@ pub struct ExportPreset {
 }
 
 pub fn export_presets_root_dir() -> PathBuf {
-    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("KehysRAW").join("export-presets")
+    kehys_data_root().join("export-presets")
 }
 
 fn export_preset_file_path(id: &str) -> PathBuf {
@@ -348,112 +360,126 @@ pub fn import_export_preset(src_path: &Path) -> Result<ExportPreset, String> {
 mod tests {
     use super::*;
 
+    fn with_isolated_root<F: FnOnce(&Path)>(label: &str, f: F) {
+        let tmp = std::env::temp_dir().join(format!(
+            "kehys_presets_iso_{}_{}",
+            label,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        TEST_ROOT_OVERRIDE.with(|c| *c.borrow_mut() = Some(tmp.clone()));
+        f(&tmp);
+        TEST_ROOT_OVERRIDE.with(|c| *c.borrow_mut() = None);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn test_preset_roundtrip_export_import() {
-        let tmp = std::env::temp_dir().join(format!("kehys_preset_test_{}", std::process::id()));
-        let _ = fs::create_dir_all(&tmp);
-        let id = format!("test_preset_{}", std::process::id());
-        let p = UserPreset {
-            id: id.clone(),
-            name: "Nordic Crisp".to_string(),
-            group: "Landscape".to_string(),
-            created_at: "2026-12-19 18:00".to_string(),
-            patch: serde_json::json!({ "exposure": 0.35, "clarity": 22.0, "vignetteAmount": -15.0 }),
-        };
-        let saved = save_user_preset(p).unwrap();
-        assert_eq!(saved.name, "Nordic Crisp");
+        with_isolated_root("roundtrip", |tmp| {
+            let id = format!("test_preset_{}", std::process::id());
+            let p = UserPreset {
+                id: id.clone(),
+                name: "Nordic Crisp".to_string(),
+                group: "Landscape".to_string(),
+                created_at: "2026-12-19 18:00".to_string(),
+                patch: serde_json::json!({ "exposure": 0.35, "clarity": 22.0, "vignetteAmount": -15.0 }),
+            };
+            let saved = save_user_preset(p).unwrap();
+            assert_eq!(saved.name, "Nordic Crisp");
 
-        let exported = tmp.join("nordic_crisp.kehys-preset.json");
-        export_user_preset(&saved.id, &exported).unwrap();
-        assert!(exported.is_file());
+            let exported = tmp.join("nordic_crisp.kehys-preset.json");
+            export_user_preset(&saved.id, &exported).unwrap();
+            assert!(exported.is_file());
 
-        let imported = import_user_preset(&exported).unwrap();
-        assert_eq!(imported.name, "Nordic Crisp");
-        assert_eq!(imported.patch["clarity"], 22.0);
+            let imported = import_user_preset(&exported).unwrap();
+            assert_eq!(imported.name, "Nordic Crisp");
+            assert_eq!(imported.patch["clarity"], 22.0);
 
-        delete_user_preset(&saved.id).unwrap();
-        let _ = fs::remove_dir_all(&tmp);
+            delete_user_preset(&saved.id).unwrap();
+        });
     }
 
     #[test]
     fn test_preset_folder_lifecycle() {
-        let folder_a = format!("TestFolderA_{}", std::process::id());
-        let folder_b = format!("TestFolderB_{}", std::process::id());
-        let id = format!("folder_preset_{}", std::process::id());
+        with_isolated_root("folders", |_tmp| {
+            let folder_a = "TestFolderA".to_string();
+            let folder_b = "TestFolderB".to_string();
+            let id = "folder_preset_1".to_string();
 
-        let folders = create_preset_folder(&folder_a).unwrap();
-        assert!(folders.contains(&folder_a));
+            let folders = create_preset_folder(&folder_a).unwrap();
+            assert!(folders.contains(&folder_a));
 
-        let p = UserPreset {
-            id: id.clone(),
-            name: "Folder Test Look".to_string(),
-            group: "My Presets".to_string(),
-            created_at: "".to_string(),
-            patch: serde_json::json!({ "contrast": 15.0 }),
-        };
-        save_user_preset(p).unwrap();
+            let p = UserPreset {
+                id: id.clone(),
+                name: "Folder Test Look".to_string(),
+                group: "My Presets".to_string(),
+                created_at: "".to_string(),
+                patch: serde_json::json!({ "contrast": 15.0 }),
+            };
+            save_user_preset(p).unwrap();
 
-        let moved = move_preset_to_folder(&id, &folder_a).unwrap();
-        assert_eq!(moved.group, folder_a);
+            let moved = move_preset_to_folder(&id, &folder_a).unwrap();
+            assert_eq!(moved.group, folder_a);
 
-        let renamed = rename_preset_folder(&folder_a, &folder_b).unwrap();
-        assert!(renamed.contains(&folder_b));
-        assert!(!renamed.contains(&folder_a));
-        let all = list_user_presets();
-        assert_eq!(
-            all.iter().find(|x| x.id == id).map(|x| x.group.as_str()),
-            Some(folder_b.as_str())
-        );
+            let renamed = rename_preset_folder(&folder_a, &folder_b).unwrap();
+            assert!(renamed.contains(&folder_b));
+            assert!(!renamed.contains(&folder_a));
+            let all = list_user_presets();
+            assert_eq!(
+                all.iter().find(|x| x.id == id).map(|x| x.group.as_str()),
+                Some(folder_b.as_str())
+            );
 
-        let after_del = delete_preset_folder(&folder_b).unwrap();
-        assert!(!after_del.contains(&folder_b));
-        let all2 = list_user_presets();
-        assert_eq!(
-            all2.iter().find(|x| x.id == id).map(|x| x.group.as_str()),
-            Some("My Presets")
-        );
+            let after_del = delete_preset_folder(&folder_b).unwrap();
+            assert!(!after_del.contains(&folder_b));
+            let all2 = list_user_presets();
+            assert_eq!(
+                all2.iter().find(|x| x.id == id).map(|x| x.group.as_str()),
+                Some("My Presets")
+            );
 
-        delete_user_preset(&id).unwrap();
+            delete_user_preset(&id).unwrap();
+        });
     }
 
     #[test]
     fn test_export_preset_roundtrip() {
-        let tmp = std::env::temp_dir().join(format!("kehys_exp_preset_{}", std::process::id()));
-        let _ = fs::create_dir_all(&tmp);
-        let id = format!("test_exp_{}", std::process::id());
-        let ep = ExportPreset {
-            id: id.clone(),
-            name: "Web 2048px".to_string(),
-            group: "My Export Presets".to_string(),
-            created_at: "".to_string(),
-            config: ExportConfig {
-                output_dir: "".to_string(),
-                subfolder: "Web".to_string(),
-                naming_template: "{orig}_web".to_string(),
-                conflict_mode: "rename".to_string(),
-                format: "jpeg".to_string(),
-                quality: 86,
-                resize_mode: "long_edge".to_string(),
-                resize_value: 2048,
-                output_sharpen: "screen".to_string(),
-                color_space: "srgb".to_string(),
-                keep_metadata: true,
-                watermark_text: "© Studio".to_string(),
-                watermark_position: "bottom_right".to_string(),
-                watermark_opacity: 60.0,
-                watermark_size: 28,
-            },
-        };
-        let saved = save_export_preset(ep).unwrap();
-        assert!(list_export_presets().iter().any(|x| x.id == saved.id));
+        with_isolated_root("export_roundtrip", |tmp| {
+            let id = "test_exp_1".to_string();
+            let ep = ExportPreset {
+                id: id.clone(),
+                name: "Web 2048px".to_string(),
+                group: "My Export Presets".to_string(),
+                created_at: "".to_string(),
+                config: ExportConfig {
+                    output_dir: "".to_string(),
+                    subfolder: "Web".to_string(),
+                    naming_template: "{orig}_web".to_string(),
+                    conflict_mode: "rename".to_string(),
+                    format: "jpeg".to_string(),
+                    quality: 86,
+                    resize_mode: "long_edge".to_string(),
+                    resize_value: 2048,
+                    output_sharpen: "screen".to_string(),
+                    color_space: "srgb".to_string(),
+                    keep_metadata: true,
+                    watermark_text: "© Studio".to_string(),
+                    watermark_position: "bottom_right".to_string(),
+                    watermark_opacity: 60.0,
+                    watermark_size: 28,
+                },
+            };
+            let saved = save_export_preset(ep).unwrap();
+            assert!(list_export_presets().iter().any(|x| x.id == saved.id));
 
-        let dest = tmp.join("web.kehys-export-preset.json");
-        export_export_preset(&saved.id, &dest).unwrap();
-        let imported = import_export_preset(&dest).unwrap();
-        assert_eq!(imported.config.resize_value, 2048);
-        assert_eq!(imported.config.quality, 86);
+            let dest = tmp.join("web.kehys-export-preset.json");
+            export_export_preset(&saved.id, &dest).unwrap();
+            let imported = import_export_preset(&dest).unwrap();
+            assert_eq!(imported.config.resize_value, 2048);
+            assert_eq!(imported.config.quality, 86);
 
-        delete_export_preset(&saved.id).unwrap();
-        let _ = fs::remove_dir_all(&tmp);
+            delete_export_preset(&saved.id).unwrap();
+        });
     }
 }

@@ -159,16 +159,58 @@ fn updates_cache_dir() -> PathBuf {
     base.join("KehysRAW").join("updates")
 }
 
+fn is_allowed_installer_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://github.com/honkamies/kehys/releases/download/")
+        || lower.starts_with("https://objects.githubusercontent.com/")
+}
+
+fn verify_installer_magic(path: &std::path::Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut f = fs::File::open(path).map_err(|e| format!("Cannot verify installer: {}", e))?;
+    let mut head = [0u8; 4];
+    let n = f.read(&mut head).map_err(|e| format!("Cannot read installer header: {}", e))?;
+    if n < 2 {
+        return Err("Downloaded installer file is empty or truncated.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if head[0] != b'M' || head[1] != b'Z' {
+            let _ = fs::remove_file(path);
+            return Err("Downloaded file is not a valid Windows executable/installer.".to_string());
+        }
+    }
+    let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if len < 512 * 1024 {
+        let _ = fs::remove_file(path);
+        return Err("Downloaded installer is unexpectedly small and was rejected.".to_string());
+    }
+    Ok(())
+}
+
 pub async fn download_and_launch_installer(
     app: AppHandle,
-    url: String,
-    file_name: String,
+    _untrusted_url: String,
+    _untrusted_file_name: String,
 ) -> Result<String, String> {
+    // Never trust arbitrary URL/filename from WebView IPC — always re-resolve from official GitHub API
+    let info = check_app_update().await?;
+    let url = info
+        .installer_url
+        .ok_or_else(|| "No compatible installer found in the latest GitHub release.".to_string())?;
+    let file_name = info
+        .installer_name
+        .ok_or_else(|| "Missing installer filename in release metadata.".to_string())?;
+
+    if !is_allowed_installer_url(&url) {
+        return Err("Refusing to download installer from an untrusted host.".to_string());
+    }
+
     let safe_name: String = file_name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-' || *c == ' ')
         .collect();
-    if safe_name.is_empty() {
+    if safe_name.is_empty() || safe_name.contains("..") {
         return Err("Invalid installer filename.".to_string());
     }
 
@@ -254,6 +296,7 @@ pub async fn download_and_launch_installer(
         let _ = fs::remove_file(&dest);
     }
     fs::rename(&tmp, &dest).map_err(|e| format!("Failed finalizing installer: {}", e))?;
+    verify_installer_magic(&dest)?;
 
     let _ = app.emit(
         "app-update-download",
@@ -305,14 +348,17 @@ pub async fn download_and_launch_installer(
 }
 
 pub fn open_external_url(url: &str) -> Result<(), String> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        log_warn(&format!("Refusing to open non-HTTP URL: {}", url));
-        return Err("Only HTTP(S) URLs are allowed.".to_string());
+    if (!url.starts_with("https://") && !url.starts_with("http://"))
+        || url.chars().any(|c| c.is_control() || matches!(c, '"' | '&' | '|' | ';' | '^' | '<' | '>' | '`'))
+    {
+        log_warn(&format!("Refusing to open unsafe URL: {}", url));
+        return Err("Invalid or unsafe URL.".to_string());
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
+        // rundll32 avoids cmd.exe shell parsing completely (zero command-injection risk)
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
             .spawn()
             .map_err(|e| format!("Failed opening browser: {}", e))?;
     }
@@ -345,5 +391,17 @@ mod tests {
         assert!(is_newer_version("0.9.9", "1.0.0"));
         assert!(!is_newer_version("0.2.10", "0.2.9"));
         assert!(!is_newer_version("0.2.10", "0.2.10"));
+    }
+
+    #[test]
+    fn test_installer_url_allowlist() {
+        assert!(is_allowed_installer_url(
+            "https://github.com/honkamies/Kehys/releases/download/v0.2.12/Kehys.RAW_0.2.12_x64-setup.exe"
+        ));
+        assert!(is_allowed_installer_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/abc"
+        ));
+        assert!(!is_allowed_installer_url("https://evil.example.com/payload.exe"));
+        assert!(!is_allowed_installer_url("http://github.com/honkamies/Kehys/releases/download/v1/a.exe"));
     }
 }

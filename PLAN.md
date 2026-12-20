@@ -156,9 +156,10 @@ Why this beats plain Python (and pure-Rust UI):
 
 ### Phase 6: Next Session Polish, Visual QA & Packaging
 - [x] Interactive visual on-canvas **Crop Box** drag handles (with aspect ratio locks: Free, Orig, 3:2, 4:5, 16:9, 1:1) & **Under-Image Crop + Horizon Leveling Shortcut Bar** (interactive draw-horizon-line ruler, live straighten slider with alignment grid, 90° rotate, flip, reset)
-- [ ] Draggable on-canvas Linear/Radial gradient pins
-- [ ] **Healing / Spot Removal Brush** (non-destructive circular patch cloning for dust spots & blemishes)
-- [ ] **Auto-Tone & Eyedropper White Balance** (click neutral gray point on canvas to compute exact Temp/Tint)
+- [x] Draggable on-canvas Linear/Radial gradient pins (`v0.3.0`)
+- [x] **Healing / Spot Removal Brush** (non-destructive `healSpots` circular patch cloning in WebGL2 + Rust export, `Q`, `v0.3.0`)
+- [x] **Auto-Tone & Eyedropper White Balance** (histogram Auto Tone + click neutral grey point `W` on canvas, `v0.3.0`)
+- [x] **Preset Amount Slider (0–200%)**, **Security Hardening Pass** (CSP, `kehys://` path scoping, updater URL/magic validation, `model_id` allowlist), & **Performance/Parity Pass** (ONNX session + MobileSAM embedding cache, WebGL2 uniform/LUT cache, O(W·H) running-sum blur, source-space mask warp, `vignetteRoundness`/`grainRoughness`, JPEG APP1 EXIF preservation, `tiff16` sharpen/watermark) (`v0.3.0`)
 - [ ] **Live UI & AI End-to-End QA**: Test with real camera RAW files (CR2/CR3/NEF/ARW/DNG), download SCUNet/BiRefNet/SegFormer/MobileSAM via Model Manager, verify DirectML GPU speed & visual parity between WebGL2 preview and Rust full-res export
-- [ ] **Export Presets Save/Load**
+- [x] **Export Presets Save/Load** (`v0.2.9`)
 - [x] **Windows Installer Packaging**: Built `Kehys RAW_0.1.0_x64-setup.exe` (10.28 MiB NSIS) & `Kehys RAW_0.1.0_x64_en-US.msi` (15.13 MiB) + automated GitHub Releases workflow (`.github/workflows/release.yml`) for Windows x64 + macOS Apple Silicon & Intel `.dmg`

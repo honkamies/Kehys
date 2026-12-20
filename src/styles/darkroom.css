@@ -1198,6 +1198,33 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   animation: ai-scan-sweep 1.85s ease-in-out infinite;
 }
 
+/* Draggable on-canvas Linear / Radial Gradient mask pins */
+.mask-pin-handle {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1.5px solid #141414;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.65);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: grab;
+  transition: transform 0.08s ease;
+}
+.mask-pin-handle:hover {
+  transform: translate(-50%, -50%) scale(1.28);
+}
+.mask-pin-handle:active {
+  cursor: grabbing;
+}
+.mask-pin-handle.center {
+  width: 14px;
+  height: 14px;
+  background: rgba(20, 20, 20, 0.9);
+  border: 2px solid var(--accent);
+}
+
 .ai-processing-card {
   position: absolute;
   z-index: 28;

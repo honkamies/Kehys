@@ -161,8 +161,6 @@ pub fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayI
     let _onnx_guard = crate::models::lock_onnx_inference();
     let t0 = Instant::now();
     let model_path = model_dir("birefnet_lite").join("model.onnx");
-    let (mut session, mut backend) =
-        crate::models::build_ort_session_with_dims(&model_path, &[], true)?;
 
     let sz = 1024usize;
     let resized = img.resize_exact(sz as u32, sz as u32, FilterType::Triangle).to_rgb8();
@@ -179,38 +177,38 @@ pub fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayI
         }
     }
 
-    set_last_op(&format!("BiRefNet Lite inference ({})", backend));
-    let run_res = {
-        let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
-        session.run(ort::inputs![tensor]).map(|outputs| {
-            let out_idx = outputs.len().saturating_sub(1);
-            outputs[out_idx]
-                .try_extract_array::<f32>()
-                .map(|a| a.to_owned())
-                .map_err(|e| e.to_string())
-        })
-    };
-
-    let out = match run_res {
-        Ok(Ok(arr)) => arr,
-        Ok(Err(e)) => return Err(e),
-        Err(gpu_err) if backend != "CPU" && backend != "CPU (Fallback)" => {
-            log_warn(&format!(
-                "BiRefNet GPU run failed ({}); retrying on CPU.",
-                gpu_err
-            ));
-            session = crate::models::build_ort_cpu_session(&model_path)?;
-            backend = "CPU (Fallback)";
-            set_last_op("BiRefNet Lite inference (CPU Fallback)");
+    let (out, backend) = match crate::models::with_cached_ort_session(
+        &model_path,
+        &[],
+        true,
+        |session, b| {
+            set_last_op(&format!("BiRefNet Lite inference ({})", b));
             let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
             let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
             let out_idx = outputs.len().saturating_sub(1);
             outputs[out_idx]
                 .try_extract_array::<f32>()
+                .map(|a| a.to_owned())
+                .map_err(|e| e.to_string())
+        },
+    ) {
+        Ok(res) => res,
+        Err(gpu_err) => {
+            log_warn(&format!(
+                "BiRefNet cached session failed ({}); retrying on CPU.",
+                gpu_err
+            ));
+            let mut session = crate::models::build_ort_cpu_session(&model_path)?;
+            set_last_op("BiRefNet Lite inference (CPU Fallback)");
+            let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+            let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
+            let out_idx = outputs.len().saturating_sub(1);
+            let arr = outputs[out_idx]
+                .try_extract_array::<f32>()
                 .map_err(|e| e.to_string())?
-                .to_owned()
+                .to_owned();
+            (arr, "CPU (Fallback)")
         }
-        Err(e) => return Err(e.to_string()),
     };
 
     let mut mask = vec![0u8; sz * sz];
@@ -246,12 +244,6 @@ pub fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImag
     let _onnx_guard = crate::models::lock_onnx_inference();
     let t0 = Instant::now();
     let model_path = model_dir("segformer_ade").join("model.onnx");
-    let (mut session, mut backend) = crate::models::build_ort_session_with_dims(
-        &model_path,
-        &[("batch_size", 1), ("height", 512), ("width", 512)],
-        true,
-    )?;
-
     let sz = 512usize;
     let resized = img.resize_exact(sz as u32, sz as u32, FilterType::Triangle).to_rgb8();
     let mean = [0.485f32, 0.456, 0.406];
@@ -267,36 +259,36 @@ pub fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImag
         }
     }
 
-    set_last_op(&format!("SegFormer-B2 '{}' inference ({})", kind, backend));
-    let run_res = {
-        let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
-        session.run(ort::inputs![tensor]).map(|outputs| {
-            outputs[0]
-                .try_extract_array::<f32>()
-                .map(|a| a.to_owned())
-                .map_err(|e| e.to_string())
-        })
-    };
-
-    let logits = match run_res {
-        Ok(Ok(arr)) => arr,
-        Ok(Err(e)) => return Err(e),
-        Err(gpu_err) if backend != "CPU" && backend != "CPU (Fallback)" => {
-            log_warn(&format!(
-                "SegFormer GPU run failed ({}); retrying on CPU.",
-                gpu_err
-            ));
-            session = crate::models::build_ort_cpu_session(&model_path)?;
-            backend = "CPU (Fallback)";
-            set_last_op(&format!("SegFormer-B2 '{}' inference (CPU Fallback)", kind));
+    let (logits, backend) = match crate::models::with_cached_ort_session(
+        &model_path,
+        &[("batch_size", 1), ("height", 512), ("width", 512)],
+        true,
+        |session, b| {
+            set_last_op(&format!("SegFormer-B2 '{}' inference ({})", kind, b));
             let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
             let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
             outputs[0]
                 .try_extract_array::<f32>()
+                .map(|a| a.to_owned())
+                .map_err(|e| e.to_string())
+        },
+    ) {
+        Ok(res) => res,
+        Err(gpu_err) => {
+            log_warn(&format!(
+                "SegFormer cached session failed ({}); retrying on CPU.",
+                gpu_err
+            ));
+            let mut session = crate::models::build_ort_cpu_session(&model_path)?;
+            set_last_op(&format!("SegFormer-B2 '{}' inference (CPU Fallback)", kind));
+            let tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+            let outputs = session.run(ort::inputs![tensor]).map_err(|e| e.to_string())?;
+            let arr = outputs[0]
+                .try_extract_array::<f32>()
                 .map_err(|e| e.to_string())?
-                .to_owned()
+                .to_owned();
+            (arr, "CPU (Fallback)")
         }
-        Err(e) => return Err(e.to_string()),
     };
 
     let shape = logits.shape(); // [1, 150, H_out, W_out]
@@ -366,7 +358,21 @@ pub fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImag
 /// - Decoder inputs: `image_embeddings [1,256,64,64]`, `point_coords [1,N,2]` in 1024-scaled space,
 ///   `point_labels [1,N]`, `mask_input [1,1,256,256]`, `has_mask_input [1]`, `orig_im_size [2]` (`[H, W]`).
 #[cfg(feature = "ai-onnx")]
+static SAM_EMBEDDING_CACHE: once_cell::sync::Lazy<
+    std::sync::Mutex<Option<(String, ndarray::ArrayD<f32>, u32, u32)>>,
+> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
+
+#[cfg(feature = "ai-onnx")]
 pub fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<GrayImage, String> {
+    run_mobilesam_points_cached(img, points, None)
+}
+
+#[cfg(feature = "ai-onnx")]
+pub fn run_mobilesam_points_cached(
+    img: &DynamicImage,
+    points: &[SamPoint],
+    cache_key: Option<&str>,
+) -> Result<GrayImage, String> {
     use ndarray::{Array1, Array2, Array3, Array4};
     use ort::value::TensorRef;
 
@@ -381,56 +387,78 @@ pub fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<G
     let rw = ((ow as f32 * scale).round() as u32).clamp(1, 1024);
     let rh = ((oh as f32 * scale).round() as u32).clamp(1, 1024);
 
-    let resized = img.resize_exact(rw, rh, FilterType::Triangle).to_rgb8();
-    // HWC [rh, rw, 3] raw 0..255 f32 expected by Acly/MobileSAM encoder
-    let mut input = Array3::<f32>::zeros((rh as usize, rw as usize, 3));
-    for y in 0..rh as usize {
-        for x in 0..rw as usize {
-            let p = resized.get_pixel(x as u32, y as u32);
-            input[[y, x, 0]] = p[0] as f32;
-            input[[y, x, 1]] = p[1] as f32;
-            input[[y, x, 2]] = p[2] as f32;
-        }
-    }
-
-    let (mut enc_session, mut enc_backend) = crate::models::build_ort_session_with_dims(
-        &enc_path,
-        &[("image_height", rh as i64), ("image_width", rw as i64)],
-        true,
-    )?;
-
-    set_last_op(&format!("MobileSAM encoder ({})", enc_backend));
-    let enc_res = {
-        let enc_tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
-        enc_session.run(ort::inputs![enc_tensor]).map(|out| {
-            out[0]
-                .try_extract_array::<f32>()
-                .map(|a| a.to_owned())
-                .map_err(|e| e.to_string())
+    // Check cached MobileSAM image embeddings for instant ~25ms repeat clicks on the same photo!
+    let cached_emb = cache_key.and_then(|k| {
+        SAM_EMBEDDING_CACHE.lock().ok().and_then(|g| {
+            g.as_ref().and_then(|(ck, emb, crw, crh)| {
+                if ck == k && *crw == rw && *crh == rh {
+                    Some(emb.clone())
+                } else {
+                    None
+                }
+            })
         })
-    };
+    });
 
-    let embeddings = match enc_res {
-        Ok(Ok(arr)) => arr,
-        Ok(Err(e)) => return Err(e),
-        Err(gpu_err) if enc_backend != "CPU" && enc_backend != "CPU (Fallback)" => {
-            log_warn(&format!(
-                "MobileSAM encoder GPU failed ({}); retrying on CPU.",
-                gpu_err
-            ));
-            enc_session = crate::models::build_ort_cpu_session(&enc_path)?;
-            enc_backend = "CPU (Fallback)";
-            set_last_op("MobileSAM encoder (CPU Fallback)");
-            let enc_tensor = TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
-            let enc_out = enc_session
-                .run(ort::inputs![enc_tensor])
-                .map_err(|e| format!("MobileSAM encoder CPU fallback failed: {}", e))?;
-            enc_out[0]
-                .try_extract_array::<f32>()
-                .map_err(|e| e.to_string())?
-                .to_owned()
+    let (embeddings, enc_backend) = if let Some(emb) = cached_emb {
+        (emb, "Embedding Cache")
+    } else {
+        let resized = img.resize_exact(rw, rh, FilterType::Triangle).to_rgb8();
+        // HWC [rh, rw, 3] raw 0..255 f32 expected by Acly/MobileSAM encoder
+        let mut input = Array3::<f32>::zeros((rh as usize, rw as usize, 3));
+        for y in 0..rh as usize {
+            for x in 0..rw as usize {
+                let p = resized.get_pixel(x as u32, y as u32);
+                input[[y, x, 0]] = p[0] as f32;
+                input[[y, x, 1]] = p[1] as f32;
+                input[[y, x, 2]] = p[2] as f32;
+            }
         }
-        Err(e) => return Err(format!("MobileSAM encoder failed: {}", e)),
+
+        let (emb, b) = match crate::models::with_cached_ort_session(
+            &enc_path,
+            &[("image_height", rh as i64), ("image_width", rw as i64)],
+            true,
+            |enc_session, eb| {
+                set_last_op(&format!("MobileSAM encoder ({})", eb));
+                let enc_tensor =
+                    TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+                let out = enc_session
+                    .run(ort::inputs![enc_tensor])
+                    .map_err(|e| e.to_string())?;
+                out[0]
+                    .try_extract_array::<f32>()
+                    .map(|a| a.to_owned())
+                    .map_err(|e| e.to_string())
+            },
+        ) {
+            Ok(res) => res,
+            Err(gpu_err) => {
+                log_warn(&format!(
+                    "MobileSAM encoder cached session failed ({}); retrying on CPU.",
+                    gpu_err
+                ));
+                let mut enc_session = crate::models::build_ort_cpu_session(&enc_path)?;
+                set_last_op("MobileSAM encoder (CPU Fallback)");
+                let enc_tensor =
+                    TensorRef::from_array_view(input.view()).map_err(|e| e.to_string())?;
+                let enc_out = enc_session
+                    .run(ort::inputs![enc_tensor])
+                    .map_err(|e| format!("MobileSAM encoder CPU fallback failed: {}", e))?;
+                let arr = enc_out[0]
+                    .try_extract_array::<f32>()
+                    .map_err(|e| e.to_string())?
+                    .to_owned();
+                (arr, "CPU (Fallback)")
+            }
+        };
+
+        if let Some(k) = cache_key {
+            if let Ok(mut g) = SAM_EMBEDDING_CACHE.lock() {
+                *g = Some((k.to_string(), emb.clone(), rw, rh));
+            }
+        }
+        (emb, b)
     };
 
     // Build point prompt arrays (+ 1 padding point required by SAM ONNX export)
@@ -448,35 +476,44 @@ pub fn run_mobilesam_points(img: &DynamicImage, points: &[SamPoint]) -> Result<G
     let has_mask_input = Array1::<f32>::zeros(1);
     let orig_im_size = Array1::<f32>::from_vec(vec![rh as f32, rw as f32]);
 
-    // Decoder is tiny (~16MB, dynamic output resize) — run on CPU for instant (<40ms) crash-free decoding
-    let mut dec_session = crate::models::build_ort_cpu_session(&dec_path)?;
-    set_last_op("MobileSAM decoder (CPU)");
-    let dec_out = dec_session
-        .run(ort::inputs![
-            "image_embeddings" => TensorRef::from_array_view(embeddings.view()).map_err(|e| e.to_string())?,
-            "point_coords" => TensorRef::from_array_view(coords.view()).map_err(|e| e.to_string())?,
-            "point_labels" => TensorRef::from_array_view(labels.view()).map_err(|e| e.to_string())?,
-            "mask_input" => TensorRef::from_array_view(mask_input.view()).map_err(|e| e.to_string())?,
-            "has_mask_input" => TensorRef::from_array_view(has_mask_input.view()).map_err(|e| e.to_string())?,
-            "orig_im_size" => TensorRef::from_array_view(orig_im_size.view()).map_err(|e| e.to_string())?
-        ])
-        .map_err(|e| format!("MobileSAM decoder failed: {}", e))?;
+    // Decoder is tiny (~16MB, dynamic output resize) — cached on CPU for instant (<25ms) repeat clicks
+    let (out_mask, _) = crate::models::with_cached_ort_session(
+        &dec_path,
+        &[],
+        false,
+        |dec_session, _| {
+            set_last_op("MobileSAM decoder (CPU)");
+            let dec_out = dec_session
+                .run(ort::inputs![
+                    "image_embeddings" => TensorRef::from_array_view(embeddings.view()).map_err(|e| e.to_string())?,
+                    "point_coords" => TensorRef::from_array_view(coords.view()).map_err(|e| e.to_string())?,
+                    "point_labels" => TensorRef::from_array_view(labels.view()).map_err(|e| e.to_string())?,
+                    "mask_input" => TensorRef::from_array_view(mask_input.view()).map_err(|e| e.to_string())?,
+                    "has_mask_input" => TensorRef::from_array_view(has_mask_input.view()).map_err(|e| e.to_string())?,
+                    "orig_im_size" => TensorRef::from_array_view(orig_im_size.view()).map_err(|e| e.to_string())?
+                ])
+                .map_err(|e| format!("MobileSAM decoder failed: {}", e))?;
 
-    let masks = dec_out[0]
-        .try_extract_array::<f32>()
-        .map_err(|e| e.to_string())?;
-    let mshape = masks.shape();
-    let mh = mshape[2];
-    let mw = mshape[3];
+            let masks = dec_out[0]
+                .try_extract_array::<f32>()
+                .map_err(|e| e.to_string())?;
+            let mshape = masks.shape();
+            let mh = mshape[2];
+            let mw = mshape[3];
 
-    let mut out = vec![0u8; mh * mw];
-    for y in 0..mh {
-        for x in 0..mw {
-            let v = masks[[0, 0, y, x]];
-            let prob = 1.0 / (1.0 + (-v).exp());
-            out[y * mw + x] = (prob.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-        }
-    }
+            let mut out = vec![0u8; mh * mw];
+            for y in 0..mh {
+                for x in 0..mw {
+                    let v = masks[[0, 0, y, x]];
+                    let prob = 1.0 / (1.0 + (-v).exp());
+                    out[y * mw + x] = (prob.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                }
+            }
+            Ok((mw, mh, out))
+        },
+    )?;
+
+    let (mw, mh, out) = out_mask;
 
     set_last_op("Idle");
     log_info(&format!(
@@ -568,8 +605,17 @@ pub fn generate_ai_mask(
             let pts = points.unwrap_or(&[]);
             #[cfg(feature = "ai-onnx")]
             if is_model_installed("mobilesam") && !pts.is_empty() {
+                let (real_path, _) = crate::sidecar::split_virtual_path(photo_path);
+                let meta = std::fs::metadata(&real_path).ok();
+                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mtime = meta
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let cache_key = format!("{}|{}|{}", real_path.to_string_lossy(), size, mtime);
                 (
-                    run_mobilesam_points(&img, pts)?,
+                    run_mobilesam_points_cached(&img, pts, Some(&cache_key))?,
                     "MobileSAM Super Select (ONNX)".to_string(),
                 )
             } else {

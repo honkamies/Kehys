@@ -15,6 +15,59 @@ static DOWNLOAD_CANCEL: Lazy<Arc<AtomicBool>> = Lazy::new(|| Arc::new(AtomicBool
 /// Serializes ONNX Runtime session creation & inference to prevent concurrent DirectML/GPU races.
 static ONNX_INFERENCE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
+#[cfg(feature = "ai-onnx")]
+static ONNX_SESSION_CACHE: Lazy<Mutex<HashMap<String, (ort::session::Session, &'static str)>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+pub fn clear_onnx_session_cache() {
+    #[cfg(feature = "ai-onnx")]
+    if let Ok(mut cache) = ONNX_SESSION_CACHE.lock() {
+        cache.clear();
+    }
+}
+
+/// Runs a closure with a cached ONNX Runtime `Session`, creating & caching it only once per
+/// `(model_path, dim_overrides, backend)` key. Eliminates 1–2s reload/shader-compile lag per click!
+#[cfg(feature = "ai-onnx")]
+pub fn with_cached_ort_session<T, F>(
+    model_path: &std::path::Path,
+    dim_overrides: &[(&str, i64)],
+    allow_gpu: bool,
+    f: F,
+) -> Result<(T, &'static str), String>
+where
+    F: FnOnce(&mut ort::session::Session, &'static str) -> Result<T, String>,
+{
+    let mode = if allow_gpu { get_ai_backend() } else { "cpu".to_string() };
+    let key = format!("{}|{}|{:?}", model_path.to_string_lossy(), mode, dim_overrides);
+
+    let mut cache = ONNX_SESSION_CACHE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+
+    if !cache.contains_key(&key) {
+        let (sess, backend) = build_ort_session_with_dims(model_path, dim_overrides, allow_gpu)?;
+        // Keep cache bounded (at most 5 active sessions)
+        if cache.len() >= 5 {
+            cache.clear();
+        }
+        cache.insert(key.clone(), (sess, backend));
+    }
+
+    let (sess, backend) = cache.get_mut(&key).unwrap();
+    let res = f(sess, *backend);
+    match res {
+        Ok(val) => Ok((val, *backend)),
+        Err(err) => {
+            // If GPU inference failed at runtime, evict the cached GPU session before returning error
+            if *backend != "CPU" && *backend != "CPU (Fallback)" {
+                cache.remove(&key);
+            }
+            Err(err)
+        }
+    }
+}
+
 pub fn lock_onnx_inference() -> MutexGuard<'static, ()> {
     ONNX_INFERENCE_LOCK
         .lock()
@@ -78,6 +131,7 @@ pub fn set_ai_backend(mode: &str) -> Result<String, String> {
     save_ai_settings(&AiSettings {
         ai_backend: normalized.clone(),
     })?;
+    clear_onnx_session_cache();
     Ok(normalized)
 }
 
@@ -304,7 +358,18 @@ pub fn is_model_installed(model_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn is_allowed_model_id(model_id: &str) -> bool {
+    matches!(
+        model_id,
+        "scunet_psnr" | "scunet_gan" | "birefnet_lite" | "segformer_ade" | "mobilesam"
+    )
+}
+
 pub fn delete_model(model_id: &str) -> Result<(), String> {
+    if !is_allowed_model_id(model_id) {
+        return Err(format!("Invalid model id: {}", model_id));
+    }
+    clear_onnx_session_cache();
     let dir = model_dir(model_id);
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| format!("Failed to remove model: {}", e))?;
@@ -685,6 +750,7 @@ pub async fn download_model(app: AppHandle, model_id: String) -> Result<(), Stri
     }
 
     save_manifest(&manifest);
+    clear_onnx_session_cache();
 
     let _ = app.emit(
         "ai-model-download",

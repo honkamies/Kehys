@@ -120,6 +120,16 @@ export interface MaskLayer {
   adjustments: LocalAdjustments;
 }
 
+export interface HealSpot {
+  id: string;
+  dstX: number; // normalized 0..1 (source image coordinates)
+  dstY: number; // normalized 0..1
+  srcX: number; // normalized 0..1
+  srcY: number; // normalized 0..1
+  radius: number; // normalized to image min dimension
+  feather: number; // 0.05..1.0
+}
+
 export interface CropTransform {
   x: number; // 0..1
   y: number; // 0..1
@@ -200,6 +210,9 @@ export interface EditRecipe {
 
   // Crop & Geometry
   crop: CropTransform;
+
+  // Spot Healing / Dust Removal (source image coordinates)
+  healSpots: HealSpot[];
 
   // Local Adjustment Mask Layers
   masks: MaskLayer[];
@@ -422,6 +435,7 @@ export function createDefaultRecipe(): EditRecipe {
       perspectiveV: 0,
       perspectiveH: 0,
     },
+    healSpots: [],
     masks: [],
   };
 }

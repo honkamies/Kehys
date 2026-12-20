@@ -34,6 +34,7 @@ import {
   type ExportProgressEvent,
   type FlagState,
   type FolderNode,
+  type HealSpot,
   type MaskComponent,
   type MaskLayer,
   type MediaItem,
@@ -47,11 +48,20 @@ export type ActiveTool =
   | 'hand'
   | 'crop'
   | 'horizon'
+  | 'heal'
+  | 'wb_picker'
   | 'mask_linear'
   | 'mask_radial'
   | 'mask_brush'
   | 'mask_erase'
   | 'mask_sam';
+
+export interface PresetBlendState {
+  label: string;
+  baseRecipe: EditRecipe;
+  targetRecipe: EditRecipe;
+  amount: number; // 0..200 (%)
+}
 
 export interface HistogramData {
   r: Uint32Array;
@@ -189,6 +199,7 @@ interface AppState {
   fastExport: FastExportState | null;
   photoContextMenu: PhotoContextMenuState | null;
   hoverPresetPreview: { name: string; recipe: EditRecipe } | null;
+  presetBlend: PresetBlendState | null;
   presetHoverPreviewEnabled: boolean;
   presetsSidebarOpen: boolean;
   developSidebarOpen: boolean;
@@ -231,6 +242,11 @@ interface AppState {
     preview: { name: string; patch: Partial<EditRecipe>; resetBeforeApply?: boolean } | null
   ) => void;
   setPresetHoverPreviewEnabled: (enabled: boolean) => void;
+  setPresetBlendAmount: (amount: number) => void;
+  clearPresetBlend: () => void;
+  addHealSpot: (spot: HealSpot) => void;
+  removeHealSpot: (id: string) => void;
+  clearHealSpots: () => void;
   setPresetsSidebarOpen: (open: boolean) => void;
   setDevelopSidebarOpen: (open: boolean) => void;
   toggleBothDevelopSidebars: () => void;
@@ -356,6 +372,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   fastExport: null,
   photoContextMenu: null,
   hoverPresetPreview: null,
+  presetBlend: null,
   presetHoverPreviewEnabled: (() => {
     try {
       return localStorage.getItem('kehys_preset_hover_preview_v1') !== '0';
@@ -1034,10 +1051,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     if (targets.length === 1 && targets[0] === activePath) {
+      const baseSnap = structuredClone(recipe);
       const next = applyTo(recipe);
-      set({ hoverPresetPreview: null });
+      set({
+        hoverPresetPreview: null,
+        presetBlend: {
+          label,
+          baseRecipe: baseSnap,
+          targetRecipe: structuredClone(next),
+          amount: 100,
+        },
+      });
       get().updateRecipe(() => next, true);
-      set({ statusMessage: `Applied preset "${label}".` });
+      set({ statusMessage: `Applied preset "${label}" (adjust Amount slider 0–200% in Presets).` });
       return;
     }
 
@@ -1299,10 +1325,98 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSplitPos: (p) => set({ splitPos: Math.min(0.98, Math.max(0.02, p)) }),
   setZoom: (z) => set({ zoom: z }),
   setHistogram: (h) => set({ histogram: h }),
+  setPresetBlendAmount: (amount) => {
+    const blend = get().presetBlend;
+    if (!blend) return;
+    const clamped = Math.max(0, Math.min(200, Math.round(amount)));
+    const t = clamped / 100;
+    const b = blend.baseRecipe;
+    const g = blend.targetRecipe;
+    const lerp = (a: number, c: number, lo: number, hi: number) =>
+      Math.max(lo, Math.min(hi, +(a + (c - a) * t).toFixed(3)));
+    const next: EditRecipe = {
+      ...structuredClone(t >= 0.5 ? g : b),
+      rating: b.rating,
+      flag: b.flag,
+      colorLabel: b.colorLabel,
+      tags: b.tags,
+      masks: b.masks,
+      healSpots: b.healSpots,
+      crop: b.crop,
+      temperature: lerp(b.temperature, g.temperature, -100, 100),
+      tint: lerp(b.tint, g.tint, -100, 100),
+      exposure: lerp(b.exposure, g.exposure, -5, 5),
+      contrast: lerp(b.contrast, g.contrast, -100, 100),
+      highlights: lerp(b.highlights, g.highlights, -100, 100),
+      shadows: lerp(b.shadows, g.shadows, -100, 100),
+      whites: lerp(b.whites, g.whites, -100, 100),
+      blacks: lerp(b.blacks, g.blacks, -100, 100),
+      brilliance: lerp(b.brilliance, g.brilliance, 0, 100),
+      texture: lerp(b.texture, g.texture, -100, 100),
+      clarity: lerp(b.clarity, g.clarity, -100, 100),
+      dehaze: lerp(b.dehaze, g.dehaze, -100, 100),
+      vibrance: lerp(b.vibrance, g.vibrance, -100, 100),
+      saturation: lerp(b.saturation, g.saturation, -100, 100),
+      sharpenAmount: lerp(b.sharpenAmount, g.sharpenAmount, 0, 150),
+      denoiseLuma: lerp(b.denoiseLuma, g.denoiseLuma, 0, 100),
+      denoiseColor: lerp(b.denoiseColor, g.denoiseColor, 0, 100),
+      dynamicContrast: lerp(b.dynamicContrast, g.dynamicContrast, 0, 100),
+      glowAmount: lerp(b.glowAmount, g.glowAmount, 0, 100),
+      vignetteAmount: lerp(b.vignetteAmount, g.vignetteAmount, -100, 100),
+      grainAmount: lerp(b.grainAmount, g.grainAmount, 0, 100),
+    };
+    set({ presetBlend: { ...blend, amount: clamped } });
+    get().updateRecipe(() => next, false);
+  },
+
+  clearPresetBlend: () => set({ presetBlend: null }),
+
+  addHealSpot: (spot) => {
+    get().updateRecipe((r) => {
+      if (!r.healSpots) r.healSpots = [];
+      r.healSpots.push(spot);
+      return r;
+    }, true);
+  },
+
+  removeHealSpot: (id) => {
+    get().updateRecipe((r) => {
+      r.healSpots = (r.healSpots ?? []).filter((s) => s.id !== id);
+      return r;
+    }, true);
+  },
+
+  clearHealSpots: () => {
+    get().updateRecipe((r) => {
+      r.healSpots = [];
+      return r;
+    }, true);
+  },
+
   setLiveThumb: (path, dataUrl) =>
-    set((s) => ({
-      liveThumbs: { ...s.liveThumbs, [path]: dataUrl },
-    })),
+    set((s) => {
+      const next: Record<string, string> = { ...s.liveThumbs };
+      if (path in next) delete next[path];
+      next[path] = dataUrl;
+      const keys = Object.keys(next);
+      // Cap in-memory live thumbnail LRU cache at 16 entries so large sessions stay lean
+      if (keys.length > 16) {
+        const dropCount = keys.length - 16;
+        for (let i = 0; i < dropCount; i++) {
+          const k = keys[i];
+          const oldUrl = next[k];
+          if (oldUrl && oldUrl.startsWith('blob:')) {
+            try {
+              URL.revokeObjectURL(oldUrl);
+            } catch {
+              // ignore
+            }
+          }
+          delete next[k];
+        }
+      }
+      return { liveThumbs: next };
+    }),
   bumpThumbVersions: (paths, clearLive = false) =>
     set((s) => {
       const nextVers = { ...s.thumbVersions };

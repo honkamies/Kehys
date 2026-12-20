@@ -43,6 +43,11 @@ uniform int u_flipV;
 uniform vec2 u_perspective;
 uniform float u_aspect;
 
+// Classic / Spot Healing (up to 32 non-destructive patches in source image coordinates)
+uniform int u_healCount;
+uniform vec4 u_healDstSrc[32];    // dstX, dstY, srcX, srcY
+uniform vec2 u_healRadFeather[32]; // radius, feather
+
 // Classical Denoise
 uniform float u_denoiseLuma;
 uniform float u_denoiseColor;
@@ -139,6 +144,29 @@ vec3 sampleSource(vec2 uv) {
   return c;
 }
 
+vec3 applyHealSpots(vec2 suv, vec3 col) {
+  if (u_healCount <= 0) return col;
+  float minScale = min(u_aspect, 1.0);
+  float maxScale = max(u_aspect, 1.0);
+  for (int i = 0; i < 32; i++) {
+    if (i >= u_healCount) break;
+    vec4 ds = u_healDstSrc[i];
+    vec2 rf = u_healRadFeather[i];
+    float r = clamp(rf.x, 0.002, 0.18);
+    float feather = clamp(rf.y, 0.05, 1.0);
+    float inner = r * (1.0 - feather);
+    vec2 delta = suv - ds.xy;
+    float d = length(vec2(delta.x * minScale, delta.y / maxScale));
+    if (d < r) {
+      float a = 1.0 - smoothstep(inner, r, d);
+      vec2 sampleUv = clamp(ds.zw + delta, vec2(0.0), vec2(1.0));
+      vec3 patchCol = sampleSource(sampleUv);
+      col = mix(col, patchCol, a);
+    }
+  }
+  return col;
+}
+
 void main() {
   vec2 suv = transformUV(v_uv);
   if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) {
@@ -153,6 +181,7 @@ void main() {
   }
 
   vec3 col = sampleSource(suv);
+  col = applyHealSpots(suv, col);
 
   // Fast GPU bilateral Luma & Chroma Denoise
   if (u_denoiseLuma > 0.01 || u_denoiseColor > 0.01) {
@@ -284,6 +313,15 @@ uniform int u_invert;
 uniform float u_opacity;
 uniform int u_showOverlay;
 
+// Source-space geometry uniforms so masks never drift under crop/rotate/straighten
+uniform vec4 u_cropRect;
+uniform float u_straightenRad;
+uniform int u_rotate90;
+uniform int u_flipH;
+uniform int u_flipV;
+uniform vec2 u_perspective;
+uniform float u_aspect;
+
 // Optional parametric luminosity range
 uniform int u_hasLumRange;
 uniform vec3 u_lumParams; // min, max, feather
@@ -318,10 +356,33 @@ vec3 rgb2hsl(vec3 c) {
   return vec3(fract(h / 6.0), clamp(s, 0.0, 1.0), clamp(l, 0.0, 1.0));
 }
 
+vec2 transformMaskUV(vec2 uv) {
+  vec2 imgUv = vec2(uv.x, 1.0 - uv.y);
+  vec2 n = vec2(u_cropRect.x + imgUv.x * u_cropRect.z, u_cropRect.y + imgUv.y * u_cropRect.w);
+  vec2 c = n - 0.5;
+  float denom = max(0.2, 1.0 + c.y * u_perspective.x + c.x * u_perspective.y);
+  c /= denom;
+  float ca = cos(-u_straightenRad);
+  float sa = sin(-u_straightenRad);
+  float ua = c.x * u_aspect;
+  vec2 rot = vec2((ua * ca - c.y * sa) / u_aspect, ua * sa + c.y * ca);
+  vec2 s = rot + 0.5;
+  if (u_flipH == 1) s.x = 1.0 - s.x;
+  if (u_flipV == 1) s.y = 1.0 - s.y;
+  vec2 f = s;
+  if (u_rotate90 == 90) f = vec2(s.y, 1.0 - s.x);
+  else if (u_rotate90 == 180) f = vec2(1.0 - s.x, 1.0 - s.y);
+  else if (u_rotate90 == 270) f = vec2(1.0 - s.y, s.x);
+  return f;
+}
+
 void main() {
   vec3 base = texture(u_prev, v_uv).rgb;
-  // Spatial mask texture has y=0 at top, flip Y when sampling from FBO uv
-  float alpha = texture(u_spatialMask, vec2(v_uv.x, 1.0 - v_uv.y)).r;
+  // Transform viewport UV -> source image UV so masks stay locked under crop/rotate/straighten
+  vec2 muv = transformMaskUV(v_uv);
+  float alpha = (muv.x < 0.0 || muv.x > 1.0 || muv.y < 0.0 || muv.y > 1.0)
+    ? 0.0
+    : texture(u_spatialMask, muv).r;
 
   if (u_hasLumRange == 1) {
     float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
@@ -404,9 +465,12 @@ uniform float u_glowRadius;
 uniform int u_bw;
 uniform float u_vigAmount;
 uniform float u_vigMid;
+uniform float u_vigRound;
 uniform float u_vigFeather;
 uniform float u_grainAmount;
 uniform float u_grainSize;
+uniform float u_grainRough;
+uniform float u_outAspect;
 uniform float u_sharpenAmount;
 uniform float u_sharpenRadius;
 uniform float u_sharpenMasking;
@@ -473,21 +537,26 @@ void main() {
     col = vec3(l);
   }
 
-  // Vignette
+  // Vignette (with Roundness parity to Rust pipeline)
   if (abs(u_vigAmount) > 0.005) {
+    float pExp = 2.0 + max(0.0, -u_vigRound) * 3.0;
+    float aScale = pow(max(0.1, u_outAspect), max(0.0, u_vigRound) * 0.5);
     vec2 d = (v_uv - 0.5) * 2.0;
-    float dist = length(d);
+    d.x *= aScale;
+    float dist = pow(pow(abs(d.x), pExp) + pow(abs(d.y), pExp), 1.0 / pExp);
     float e0 = u_vigMid * 0.9;
     float e1 = e0 + max(0.08, u_vigFeather) * 0.95;
     float v = smoothstep(e0, e1, dist);
     col *= max(0.0, 1.0 + u_vigAmount * v * 0.85);
   }
 
-  // Film Grain
+  // Film Grain (with Size & Roughness parity to Rust pipeline)
   if (u_grainAmount > 0.002) {
     float scale = mix(1.0, 0.35, u_grainSize);
+    float rough = 0.5 + clamp(u_grainRough, 0.0, 1.0) * 1.1;
     float n = (hash12(floor(gl_FragCoord.xy * scale)) - 0.5) * 2.0;
-    col += n * u_grainAmount * 0.14;
+    float shaped = sign(n) * pow(abs(n), max(0.2, 2.0 - min(rough, 1.8)));
+    col += shaped * u_grainAmount * 0.14;
   }
 
   col = clamp(col, 0.0, 1.0);
@@ -594,6 +663,38 @@ export class DevelopEngine {
   private aiMaskImages = new Map<string, HTMLImageElement>();
   private maskCache = new Map<string, Uint8Array>();
 
+  // Performance caches: uniform locations, reusable typed arrays, and curve signature
+  private baseLocs = new Map<string, WebGLUniformLocation | null>();
+  private maskLocs = new Map<string, WebGLUniformLocation | null>();
+  private finishLocs = new Map<string, WebGLUniformLocation | null>();
+  private hslFlat = new Float32Array(24);
+  private healDsFlat = new Float32Array(32 * 4);
+  private healRfFlat = new Float32Array(32 * 2);
+  private lastCurveSig = '';
+  private baseImgRef: HTMLImageElement | null = null;
+  private sampleCanvas: HTMLCanvasElement | null = null;
+
+  private getBaseLoc(name: string): WebGLUniformLocation | null {
+    if (!this.baseLocs.has(name)) {
+      this.baseLocs.set(name, this.gl.getUniformLocation(this.baseProg, name));
+    }
+    return this.baseLocs.get(name) ?? null;
+  }
+
+  private getMaskLoc(name: string): WebGLUniformLocation | null {
+    if (!this.maskLocs.has(name)) {
+      this.maskLocs.set(name, this.gl.getUniformLocation(this.maskProg, name));
+    }
+    return this.maskLocs.get(name) ?? null;
+  }
+
+  private getFinishLoc(name: string): WebGLUniformLocation | null {
+    if (!this.finishLocs.has(name)) {
+      this.finishLocs.set(name, this.gl.getUniformLocation(this.finishProg, name));
+    }
+    return this.finishLocs.get(name) ?? null;
+  }
+
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', {
       antialias: false,
@@ -656,6 +757,8 @@ export class DevelopEngine {
 
   public setBaseImage(img: HTMLImageElement) {
     const gl = this.gl;
+    this.baseImgRef = img;
+    this.sampleCanvas = null;
     this.imageWidth = img.naturalWidth || 1;
     this.imageHeight = img.naturalHeight || 1;
     gl.bindTexture(gl.TEXTURE_2D, this.imageTex);
@@ -663,7 +766,144 @@ export class DevelopEngine {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
     this.hasImage = true;
     this.hasAiDenoise = false;
+    this.aiMaskImages.clear();
     this.maskCache.clear();
+  }
+
+  private ensureSampleCanvas(): CanvasRenderingContext2D | null {
+    if (!this.baseImgRef) return null;
+    if (!this.sampleCanvas) {
+      const c = document.createElement('canvas');
+      const maxDim = 256;
+      const scale = Math.min(1, maxDim / Math.max(this.imageWidth, this.imageHeight));
+      c.width = Math.max(16, Math.round(this.imageWidth * scale));
+      c.height = Math.max(16, Math.round(this.imageHeight * scale));
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(this.baseImgRef, 0, 0, c.width, c.height);
+      this.sampleCanvas = c;
+      return ctx;
+    }
+    return this.sampleCanvas.getContext('2d', { willReadFrequently: true });
+  }
+
+  /**
+   * Sample average RGB (0..1) of the untouched source image around a normalized source UV (0..1).
+   * Used by the White Balance Eyedropper (`W`).
+   */
+  public sampleSourceRgb(srcX: number, srcY: number, radiusPx = 2): [number, number, number] | null {
+    const ctx = this.ensureSampleCanvas();
+    const c = this.sampleCanvas;
+    if (!ctx || !c) return null;
+    const cx = Math.min(c.width - 1, Math.max(0, Math.round(srcX * (c.width - 1))));
+    const cy = Math.min(c.height - 1, Math.max(0, Math.round(srcY * (c.height - 1))));
+    const x0 = Math.max(0, cx - radiusPx);
+    const y0 = Math.max(0, cy - radiusPx);
+    const x1 = Math.min(c.width - 1, cx + radiusPx);
+    const y1 = Math.min(c.height - 1, cy + radiusPx);
+    const w = x1 - x0 + 1;
+    const h = y1 - y0 + 1;
+    const data = ctx.getImageData(x0, y0, w, h).data;
+    let r = 0, g = 0, b = 0;
+    const n = w * h;
+    for (let i = 0; i < data.length; i += 4) {
+      r += data[i] / 255;
+      g += data[i + 1] / 255;
+      b += data[i + 2] / 255;
+    }
+    return [r / n, g / n, b / n];
+  }
+
+  /** Compute smart Auto Tone slider values directly from the untouched source image histogram. */
+  public computeAutoTone(): Partial<EditRecipe> | null {
+    const ctx = this.ensureSampleCanvas();
+    const c = this.sampleCanvas;
+    if (!ctx || !c) return null;
+    const data = ctx.getImageData(0, 0, c.width, c.height).data;
+    const hist = new Uint32Array(256);
+    const n = c.width * c.height;
+    let satSum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const l = Math.min(255, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b));
+      hist[l]++;
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      satSum += (mx - mn) / 255;
+    }
+    const pct = (p: number) => {
+      const target = n * p;
+      let acc = 0;
+      for (let i = 0; i < 256; i++) {
+        acc += hist[i];
+        if (acc >= target) return i / 255;
+      }
+      return 1;
+    };
+    const p02 = pct(0.02);
+    const p15 = pct(0.15);
+    const p50 = pct(0.5);
+    const p85 = pct(0.85);
+    const p98 = pct(0.98);
+    const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, v)));
+
+    // Gentle exposure nudge toward balanced mid-grey (~0.46)
+    const expRaw = p50 > 0.03 ? Math.log2(0.46 / Math.max(0.08, p50)) * 0.42 : 0.6;
+    const exposure = +Math.min(1.6, Math.max(-1.4, expRaw)).toFixed(2);
+    const highlights = clamp((0.88 - p98) * 140 - (p85 > 0.8 ? 22 : 0), -65, 35);
+    const shadows = clamp((0.26 - p15) * 165, -20, 65);
+    const whites = clamp((0.96 - p98) * 110, -35, 55);
+    const blacks = clamp((0.05 - p02) * 120, -40, 20);
+    const spread = p98 - p02;
+    const contrast = clamp((0.78 - spread) * 65 + 6, -15, 35);
+    const avgSat = satSum / Math.max(1, n);
+    const vibrance = clamp((0.28 - avgSat) * 90 + 6, 0, 28);
+
+    return { exposure, contrast, highlights, shadows, whites, blacks, vibrance };
+  }
+
+  /** Map a normalized viewport canvas coordinate (0..1) through current crop/rotate/flip to source image UV (0..1). */
+  public mapViewportToSourceUv(
+    vx: number,
+    vy: number,
+    recipe: EditRecipe,
+    bypassCrop = false
+  ): { x: number; y: number } {
+    const rot = ((recipe.crop.rotate90 % 360) + 360) % 360;
+    const rw = rot === 90 || rot === 270 ? this.imageHeight : this.imageWidth;
+    const rh = rot === 90 || rot === 270 ? this.imageWidth : this.imageHeight;
+    const aspect = rw / Math.max(1, rh);
+    const cropX = bypassCrop ? 0 : recipe.crop.x;
+    const cropY = bypassCrop ? 0 : recipe.crop.y;
+    const cropW = bypassCrop ? 1 : recipe.crop.w;
+    const cropH = bypassCrop ? 1 : recipe.crop.h;
+
+    const nx = cropX + vx * cropW;
+    const ny = cropY + vy * cropH;
+    let cx = nx - 0.5;
+    let cy = ny - 0.5;
+    const pv = (recipe.crop.perspectiveV / 100) * 0.25;
+    const ph = (recipe.crop.perspectiveH / 100) * 0.25;
+    const denom = Math.max(0.2, 1 + cy * pv + cx * ph);
+    cx /= denom;
+    cy /= denom;
+
+    const rad = (-recipe.crop.straighten * Math.PI) / 180;
+    const ca = Math.cos(rad);
+    const sa = Math.sin(rad);
+    const ua = cx * aspect;
+    let sx = (ua * ca - cy * sa) / aspect + 0.5;
+    let sy = ua * sa + cy * ca + 0.5;
+
+    if (recipe.crop.flipH) sx = 1 - sx;
+    if (recipe.crop.flipV) sy = 1 - sy;
+
+    if (rot === 90) return { x: sy, y: 1 - sx };
+    if (rot === 180) return { x: 1 - sx, y: 1 - sy };
+    if (rot === 270) return { x: 1 - sy, y: sx };
+    return { x: sx, y: sy };
   }
 
   public setAiDenoiseImage(img: HTMLImageElement | null) {
@@ -725,117 +965,132 @@ export class DevelopEngine {
     }
     this.ensureFboSize(outW, outH);
 
-    // Upload 256x1 Tone Curve LUT
-    const curveBytes = buildCombinedCurveTextureData(recipe.curves);
-    gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveBytes);
+    // Upload 256x1 Tone Curve LUT only when curve points actually changed
+    const curveSig = JSON.stringify(recipe.curves);
+    if (curveSig !== this.lastCurveSig) {
+      this.lastCurveSig = curveSig;
+      const curveBytes = buildCombinedCurveTextureData(recipe.curves);
+      gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveBytes);
+    }
 
     gl.bindVertexArray(this.vao);
     gl.viewport(0, 0, outW, outH);
 
-    // Helper to bind Base uniforms
+    // Helper to bind Base uniforms (using cached locations & reusable typed arrays)
     const drawBase = (targetFbo: WebGLFramebuffer, bypassAll: boolean) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
       gl.useProgram(this.baseProg);
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.imageTex);
-      gl.uniform1i(gl.getUniformLocation(this.baseProg, 'u_image'), 0);
+      gl.uniform1i(this.getBaseLoc('u_image'), 0);
 
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.aiDenoiseTex);
-      gl.uniform1i(gl.getUniformLocation(this.baseProg, 'u_aiDenoise'), 1);
+      gl.uniform1i(this.getBaseLoc('u_aiDenoise'), 1);
 
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
-      gl.uniform1i(gl.getUniformLocation(this.baseProg, 'u_curveLut'), 2);
+      gl.uniform1i(this.getBaseLoc('u_curveLut'), 2);
 
-      gl.uniform2f(gl.getUniformLocation(this.baseProg, 'u_texelSize'), 1 / outW, 1 / outH);
+      gl.uniform2f(this.getBaseLoc('u_texelSize'), 1 / outW, 1 / outH);
       gl.uniform1i(
-        gl.getUniformLocation(this.baseProg, 'u_hasAiDenoise'),
+        this.getBaseLoc('u_hasAiDenoise'),
         recipe.aiDenoiseEnabled && this.hasAiDenoise ? 1 : 0
       );
       gl.uniform1f(
-        gl.getUniformLocation(this.baseProg, 'u_aiDenoiseStrength'),
+        this.getBaseLoc('u_aiDenoiseStrength'),
         recipe.aiDenoiseStrength / 100
       );
-      gl.uniform1i(gl.getUniformLocation(this.baseProg, 'u_bypassAll'), bypassAll ? 1 : 0);
+      gl.uniform1i(this.getBaseLoc('u_bypassAll'), bypassAll ? 1 : 0);
 
-      gl.uniform4f(
-        gl.getUniformLocation(this.baseProg, 'u_cropRect'),
-        cropX,
-        cropY,
-        cropW,
-        cropH
-      );
+      gl.uniform4f(this.getBaseLoc('u_cropRect'), cropX, cropY, cropW, cropH);
       gl.uniform1f(
-        gl.getUniformLocation(this.baseProg, 'u_straightenRad'),
+        this.getBaseLoc('u_straightenRad'),
         (recipe.crop.straighten * Math.PI) / 180
       );
-      gl.uniform1i(gl.getUniformLocation(this.baseProg, 'u_rotate90'), rot);
-      gl.uniform1i(gl.getUniformLocation(this.baseProg, 'u_flipH'), recipe.crop.flipH ? 1 : 0);
-      gl.uniform1i(gl.getUniformLocation(this.baseProg, 'u_flipV'), recipe.crop.flipV ? 1 : 0);
+      gl.uniform1i(this.getBaseLoc('u_rotate90'), rot);
+      gl.uniform1i(this.getBaseLoc('u_flipH'), recipe.crop.flipH ? 1 : 0);
+      gl.uniform1i(this.getBaseLoc('u_flipV'), recipe.crop.flipV ? 1 : 0);
       gl.uniform2f(
-        gl.getUniformLocation(this.baseProg, 'u_perspective'),
+        this.getBaseLoc('u_perspective'),
         (recipe.crop.perspectiveV / 100) * 0.25,
         (recipe.crop.perspectiveH / 100) * 0.25
       );
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_aspect'), rw / Math.max(1, rh));
+      gl.uniform1f(this.getBaseLoc('u_aspect'), rw / Math.max(1, rh));
 
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_denoiseLuma'), recipe.denoiseLuma / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_denoiseColor'), recipe.denoiseColor / 100);
+      // Upload up to 32 Spot Healing patches in source coordinates
+      const spots = recipe.healSpots ?? [];
+      const healCount = Math.min(32, spots.length);
+      gl.uniform1i(this.getBaseLoc('u_healCount'), healCount);
+      if (healCount > 0) {
+        for (let i = 0; i < healCount; i++) {
+          const sp = spots[i];
+          this.healDsFlat[i * 4] = sp.dstX;
+          this.healDsFlat[i * 4 + 1] = sp.dstY;
+          this.healDsFlat[i * 4 + 2] = sp.srcX;
+          this.healDsFlat[i * 4 + 3] = sp.srcY;
+          this.healRfFlat[i * 2] = sp.radius;
+          this.healRfFlat[i * 2 + 1] = sp.feather;
+        }
+        gl.uniform4fv(this.getBaseLoc('u_healDstSrc'), this.healDsFlat);
+        gl.uniform2fv(this.getBaseLoc('u_healRadFeather'), this.healRfFlat);
+      }
 
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_temp'), (recipe.temperature / 100) * 0.28);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_tint'), (recipe.tint / 100) * 0.22);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_exposure'), recipe.exposure);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_contrast'), recipe.contrast / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_highlights'), recipe.highlights / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_shadows'), recipe.shadows / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_whites'), recipe.whites / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_blacks'), recipe.blacks / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_brilliance'), recipe.brilliance / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_dehaze'), recipe.dehaze / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_vibrance'), recipe.vibrance / 100);
-      gl.uniform1f(gl.getUniformLocation(this.baseProg, 'u_saturation'), recipe.saturation / 100);
+      gl.uniform1f(this.getBaseLoc('u_denoiseLuma'), recipe.denoiseLuma / 100);
+      gl.uniform1f(this.getBaseLoc('u_denoiseColor'), recipe.denoiseColor / 100);
 
-      const hslFlat = new Float32Array(24);
+      gl.uniform1f(this.getBaseLoc('u_temp'), (recipe.temperature / 100) * 0.28);
+      gl.uniform1f(this.getBaseLoc('u_tint'), (recipe.tint / 100) * 0.22);
+      gl.uniform1f(this.getBaseLoc('u_exposure'), recipe.exposure);
+      gl.uniform1f(this.getBaseLoc('u_contrast'), recipe.contrast / 100);
+      gl.uniform1f(this.getBaseLoc('u_highlights'), recipe.highlights / 100);
+      gl.uniform1f(this.getBaseLoc('u_shadows'), recipe.shadows / 100);
+      gl.uniform1f(this.getBaseLoc('u_whites'), recipe.whites / 100);
+      gl.uniform1f(this.getBaseLoc('u_blacks'), recipe.blacks / 100);
+      gl.uniform1f(this.getBaseLoc('u_brilliance'), recipe.brilliance / 100);
+      gl.uniform1f(this.getBaseLoc('u_dehaze'), recipe.dehaze / 100);
+      gl.uniform1f(this.getBaseLoc('u_vibrance'), recipe.vibrance / 100);
+      gl.uniform1f(this.getBaseLoc('u_saturation'), recipe.saturation / 100);
+
       let hasHsl = false;
-      HSL_ORDER.forEach((band, idx) => {
-        const ch = recipe.hsl[band] ?? { h: 0, s: 0, l: 0 };
+      for (let idx = 0; idx < HSL_ORDER.length; idx++) {
+        const ch = recipe.hsl[HSL_ORDER[idx]] ?? { h: 0, s: 0, l: 0 };
         if (Math.abs(ch.h) > 0.1 || Math.abs(ch.s) > 0.1 || Math.abs(ch.l) > 0.1) hasHsl = true;
-        hslFlat[idx * 3] = ch.h / 100;
-        hslFlat[idx * 3 + 1] = ch.s / 100;
-        hslFlat[idx * 3 + 2] = ch.l / 100;
-      });
-      gl.uniform3fv(gl.getUniformLocation(this.baseProg, 'u_hsl'), hslFlat);
-      gl.uniform1i(gl.getUniformLocation(this.baseProg, 'u_hasHsl'), hasHsl ? 1 : 0);
+        this.hslFlat[idx * 3] = ch.h / 100;
+        this.hslFlat[idx * 3 + 1] = ch.s / 100;
+        this.hslFlat[idx * 3 + 2] = ch.l / 100;
+      }
+      gl.uniform3fv(this.getBaseLoc('u_hsl'), this.hslFlat);
+      gl.uniform1i(this.getBaseLoc('u_hasHsl'), hasHsl ? 1 : 0);
 
       const shT = hslWheelTint(recipe.gradingShadows.hue, recipe.gradingShadows.sat);
       const midT = hslWheelTint(recipe.gradingMidtones.hue, recipe.gradingMidtones.sat);
       const hiT = hslWheelTint(recipe.gradingHighlights.hue, recipe.gradingHighlights.sat);
       gl.uniform4f(
-        gl.getUniformLocation(this.baseProg, 'u_gradeSh'),
+        this.getBaseLoc('u_gradeSh'),
         shT[0],
         shT[1],
         shT[2],
         (recipe.gradingShadows.lum / 100) * 0.2
       );
       gl.uniform4f(
-        gl.getUniformLocation(this.baseProg, 'u_gradeMid'),
+        this.getBaseLoc('u_gradeMid'),
         midT[0],
         midT[1],
         midT[2],
         (recipe.gradingMidtones.lum / 100) * 0.2
       );
       gl.uniform4f(
-        gl.getUniformLocation(this.baseProg, 'u_gradeHi'),
+        this.getBaseLoc('u_gradeHi'),
         hiT[0],
         hiT[1],
         hiT[2],
         (recipe.gradingHighlights.lum / 100) * 0.2
       );
       gl.uniform1f(
-        gl.getUniformLocation(this.baseProg, 'u_gradeBal'),
+        this.getBaseLoc('u_gradeBal'),
         (recipe.gradingBalance / 100) * 0.35
       );
 
@@ -860,66 +1115,81 @@ export class DevelopEngine {
       if (!layer.enabled || layer.components.length === 0) continue;
 
       const isActiveOverlay = opts.showMaskOverlay && layer.id === opts.activeMaskId;
-      this.uploadLayerSpatialMask(layer, aspect);
+      // Rasterize spatial masks in source image aspect ratio so masks never drift under crop/rotate
+      const srcAspect = this.imageWidth / Math.max(1, this.imageHeight);
+      this.uploadLayerSpatialMask(layer, srcAspect);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, writeFbo);
       gl.useProgram(this.maskProg);
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, readTex);
-      gl.uniform1i(gl.getUniformLocation(this.maskProg, 'u_prev'), 0);
+      gl.uniform1i(this.getMaskLoc('u_prev'), 0);
 
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
-      gl.uniform1i(gl.getUniformLocation(this.maskProg, 'u_spatialMask'), 1);
+      gl.uniform1i(this.getMaskLoc('u_spatialMask'), 1);
 
-      gl.uniform2f(gl.getUniformLocation(this.maskProg, 'u_texelSize'), 1 / outW, 1 / outH);
-      gl.uniform1i(gl.getUniformLocation(this.maskProg, 'u_invert'), layer.invert ? 1 : 0);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_opacity'), layer.opacity / 100);
-      gl.uniform1i(
-        gl.getUniformLocation(this.maskProg, 'u_showOverlay'),
-        isActiveOverlay ? 1 : 0
+      gl.uniform2f(this.getMaskLoc('u_texelSize'), 1 / outW, 1 / outH);
+      gl.uniform1i(this.getMaskLoc('u_invert'), layer.invert ? 1 : 0);
+      gl.uniform1f(this.getMaskLoc('u_opacity'), layer.opacity / 100);
+      gl.uniform1i(this.getMaskLoc('u_showOverlay'), isActiveOverlay ? 1 : 0);
+
+      // Source-space geometry uniforms
+      gl.uniform4f(this.getMaskLoc('u_cropRect'), cropX, cropY, cropW, cropH);
+      gl.uniform1f(
+        this.getMaskLoc('u_straightenRad'),
+        (recipe.crop.straighten * Math.PI) / 180
       );
+      gl.uniform1i(this.getMaskLoc('u_rotate90'), rot);
+      gl.uniform1i(this.getMaskLoc('u_flipH'), recipe.crop.flipH ? 1 : 0);
+      gl.uniform1i(this.getMaskLoc('u_flipV'), recipe.crop.flipV ? 1 : 0);
+      gl.uniform2f(
+        this.getMaskLoc('u_perspective'),
+        (recipe.crop.perspectiveV / 100) * 0.25,
+        (recipe.crop.perspectiveH / 100) * 0.25
+      );
+      gl.uniform1f(this.getMaskLoc('u_aspect'), rw / Math.max(1, rh));
 
       // Check for parametric luminosity / color range components
       const lumComp = layer.components.find((c) => c.shape.kind === 'luminosity');
       if (lumComp && lumComp.shape.kind === 'luminosity') {
-        gl.uniform1i(gl.getUniformLocation(this.maskProg, 'u_hasLumRange'), 1);
+        gl.uniform1i(this.getMaskLoc('u_hasLumRange'), 1);
         gl.uniform3f(
-          gl.getUniformLocation(this.maskProg, 'u_lumParams'),
+          this.getMaskLoc('u_lumParams'),
           lumComp.shape.min,
           lumComp.shape.max,
           lumComp.shape.feather
         );
       } else {
-        gl.uniform1i(gl.getUniformLocation(this.maskProg, 'u_hasLumRange'), 0);
+        gl.uniform1i(this.getMaskLoc('u_hasLumRange'), 0);
       }
 
       const colComp = layer.components.find((c) => c.shape.kind === 'color_range');
       if (colComp && colComp.shape.kind === 'color_range') {
-        gl.uniform1i(gl.getUniformLocation(this.maskProg, 'u_hasColorRange'), 1);
+        gl.uniform1i(this.getMaskLoc('u_hasColorRange'), 1);
         gl.uniform4f(
-          gl.getUniformLocation(this.maskProg, 'u_colorParams'),
+          this.getMaskLoc('u_colorParams'),
           colComp.shape.targetHue / 360,
           colComp.shape.hueRange / 360,
           colComp.shape.satMin,
           colComp.shape.feather
         );
       } else {
-        gl.uniform1i(gl.getUniformLocation(this.maskProg, 'u_hasColorRange'), 0);
+        gl.uniform1i(this.getMaskLoc('u_hasColorRange'), 0);
       }
 
       const a = layer.adjustments;
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_exposure'), a.exposure);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_contrast'), a.contrast / 100);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_highlights'), a.highlights / 100);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_shadows'), a.shadows / 100);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_temp'), a.temperature / 100);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_tint'), a.tint / 100);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_saturation'), a.saturation / 100);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_clarity'), a.clarity / 100);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_dehaze'), a.dehaze / 100);
-      gl.uniform1f(gl.getUniformLocation(this.maskProg, 'u_sharpness'), a.sharpness / 100);
+      gl.uniform1f(this.getMaskLoc('u_exposure'), a.exposure);
+      gl.uniform1f(this.getMaskLoc('u_contrast'), a.contrast / 100);
+      gl.uniform1f(this.getMaskLoc('u_highlights'), a.highlights / 100);
+      gl.uniform1f(this.getMaskLoc('u_shadows'), a.shadows / 100);
+      gl.uniform1f(this.getMaskLoc('u_temp'), a.temperature / 100);
+      gl.uniform1f(this.getMaskLoc('u_tint'), a.tint / 100);
+      gl.uniform1f(this.getMaskLoc('u_saturation'), a.saturation / 100);
+      gl.uniform1f(this.getMaskLoc('u_clarity'), a.clarity / 100);
+      gl.uniform1f(this.getMaskLoc('u_dehaze'), a.dehaze / 100);
+      gl.uniform1f(this.getMaskLoc('u_sharpness'), a.sharpness / 100);
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
@@ -938,28 +1208,31 @@ export class DevelopEngine {
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, readTex);
-      gl.uniform1i(gl.getUniformLocation(this.finishProg, 'u_edited'), 0);
+      gl.uniform1i(this.getFinishLoc('u_edited'), 0);
 
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.texOrig);
-      gl.uniform1i(gl.getUniformLocation(this.finishProg, 'u_original'), 1);
+      gl.uniform1i(this.getFinishLoc('u_original'), 1);
 
-      gl.uniform2f(gl.getUniformLocation(this.finishProg, 'u_texelSize'), 1 / outW, 1 / outH);
+      gl.uniform2f(this.getFinishLoc('u_texelSize'), 1 / outW, 1 / outH);
+      gl.uniform1f(this.getFinishLoc('u_outAspect'), aspect);
       gl.uniform1f(
-        gl.getUniformLocation(this.finishProg, 'u_localContrast'),
+        this.getFinishLoc('u_localContrast'),
         (recipe.clarity + recipe.dynamicContrast * 0.8 + recipe.texture * 0.5) / 100
       );
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_glowAmount'), recipe.glowAmount / 100);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_glowRadius'), recipe.glowRadius / 100);
-      gl.uniform1i(gl.getUniformLocation(this.finishProg, 'u_bw'), recipe.bwEnabled ? 1 : 0);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_vigAmount'), recipe.vignetteAmount / 100);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_vigMid'), recipe.vignetteMidpoint / 100);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_vigFeather'), recipe.vignetteFeather / 100);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_grainAmount'), recipe.grainAmount / 100);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_grainSize'), recipe.grainSize / 100);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_sharpenAmount'), recipe.sharpenAmount / 100);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_sharpenRadius'), recipe.sharpenRadius);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_sharpenMasking'), recipe.sharpenMasking / 100);
+      gl.uniform1f(this.getFinishLoc('u_glowAmount'), recipe.glowAmount / 100);
+      gl.uniform1f(this.getFinishLoc('u_glowRadius'), recipe.glowRadius / 100);
+      gl.uniform1i(this.getFinishLoc('u_bw'), recipe.bwEnabled ? 1 : 0);
+      gl.uniform1f(this.getFinishLoc('u_vigAmount'), recipe.vignetteAmount / 100);
+      gl.uniform1f(this.getFinishLoc('u_vigMid'), recipe.vignetteMidpoint / 100);
+      gl.uniform1f(this.getFinishLoc('u_vigRound'), recipe.vignetteRoundness / 100);
+      gl.uniform1f(this.getFinishLoc('u_vigFeather'), recipe.vignetteFeather / 100);
+      gl.uniform1f(this.getFinishLoc('u_grainAmount'), recipe.grainAmount / 100);
+      gl.uniform1f(this.getFinishLoc('u_grainSize'), recipe.grainSize / 100);
+      gl.uniform1f(this.getFinishLoc('u_grainRough'), recipe.grainRoughness / 100);
+      gl.uniform1f(this.getFinishLoc('u_sharpenAmount'), recipe.sharpenAmount / 100);
+      gl.uniform1f(this.getFinishLoc('u_sharpenRadius'), recipe.sharpenRadius);
+      gl.uniform1f(this.getFinishLoc('u_sharpenMasking'), recipe.sharpenMasking / 100);
 
       const baInt = ignoreModes
         ? 0
@@ -968,10 +1241,10 @@ export class DevelopEngine {
           : opts.beforeAfterMode === 'split'
             ? 2
             : 0;
-      gl.uniform1i(gl.getUniformLocation(this.finishProg, 'u_beforeAfterMode'), baInt);
-      gl.uniform1f(gl.getUniformLocation(this.finishProg, 'u_splitPos'), opts.splitPos);
+      gl.uniform1i(this.getFinishLoc('u_beforeAfterMode'), baInt);
+      gl.uniform1f(this.getFinishLoc('u_splitPos'), opts.splitPos);
       gl.uniform1i(
-        gl.getUniformLocation(this.finishProg, 'u_showClipping'),
+        this.getFinishLoc('u_showClipping'),
         !ignoreModes && opts.showClipping ? 1 : 0
       );
 

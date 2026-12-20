@@ -270,21 +270,18 @@ fn extract_fast_raw_header_preview(path: &Path) -> (Option<DynamicImage>, ExifSu
 
     let (exif, dims, orient) = parse_exif_from_bytes(&header);
 
-    // Find all embedded JPEGs in header chunk; pick the best preview (>= 16 KB, preferring ~40KB-1.5MB)
+    // Find all embedded JPEGs in header chunk; pick the LARGEST valid preview JPEG
+    // (some Sony/Canon/Nikon RAWs store a small 640px thumb before the larger 1616px+ preview).
     let mut best_slice: Option<&[u8]> = None;
     let mut pos = 0usize;
     while pos + 4 < header.len() {
         if header[pos] == 0xFF && header[pos + 1] == 0xD8 && header[pos + 2] == 0xFF {
             if let Some(end) = find_jpeg_end(&header, pos) {
                 let slice = &header[pos..end];
-                if slice.len() >= 8 * 1024 {
-                    if best_slice.map(|b| slice.len() > b.len()).unwrap_or(true) {
-                        best_slice = Some(slice);
-                        // If we already found a crisp >= 60 KB preview JPEG, stop scanning immediately!
-                        if slice.len() >= 60 * 1024 {
-                            break;
-                        }
-                    }
+                if slice.len() >= 8 * 1024
+                    && best_slice.map(|b| slice.len() > b.len()).unwrap_or(true)
+                {
+                    best_slice = Some(slice);
                 }
                 pos = end;
                 continue;
@@ -622,6 +619,111 @@ pub fn encode_png_bytes(img: &DynamicImage) -> Result<Vec<u8>, String> {
     img.write_to(&mut cursor, ImageFormat::Png)
         .map_err(|e| e.to_string())?;
     Ok(cursor.into_inner())
+}
+
+/// Extracts the APP1 `Exif\0\0` segment from a JPEG source file (patching Orientation tag to 1
+/// because Kehys RAW already applies orientation during decode) so camera EXIF travels into exports.
+pub fn extract_jpeg_exif_app1_normalized(src_path: &Path) -> Option<Vec<u8>> {
+    let (real_path, _) = crate::sidecar::split_virtual_path(src_path);
+    let ext = real_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext != "jpg" && ext != "jpeg" {
+        return None;
+    }
+    let mut file = fs::File::open(&real_path).ok()?;
+    let mut buf = Vec::with_capacity(128 * 1024);
+    file.by_ref().take(512 * 1024).read_to_end(&mut buf).ok()?;
+    if buf.len() < 4 || buf[0] != 0xFF || buf[1] != 0xD8 {
+        return None;
+    }
+    let mut pos = 2usize;
+    while pos + 4 <= buf.len() {
+        if buf[pos] != 0xFF {
+            return None;
+        }
+        let marker = buf[pos + 1];
+        if marker == 0xDA || marker == 0xD9 {
+            return None;
+        }
+        if pos + 4 > buf.len() {
+            return None;
+        }
+        let seg_len = u16::from_be_bytes([buf[pos + 2], buf[pos + 3]]) as usize;
+        if seg_len < 2 || pos + 2 + seg_len > buf.len() {
+            return None;
+        }
+        let payload = &buf[pos + 4..pos + 2 + seg_len];
+        if marker == 0xE1 && payload.starts_with(b"Exif\0\0") {
+            let mut seg = buf[pos..pos + 2 + seg_len].to_vec();
+            patch_exif_orientation_to_1(&mut seg[10..]);
+            return Some(seg);
+        }
+        pos += 2 + seg_len;
+    }
+    None
+}
+
+fn patch_exif_orientation_to_1(tiff: &mut [u8]) {
+    if tiff.len() < 8 {
+        return;
+    }
+    let little = match (tiff[0], tiff[1]) {
+        (b'I', b'I') => true,
+        (b'M', b'M') => false,
+        _ => return,
+    };
+    let read_u16 = |b: &[u8], off: usize| -> Option<u16> {
+        let s = b.get(off..off + 2)?;
+        Some(if little {
+            u16::from_le_bytes([s[0], s[1]])
+        } else {
+            u16::from_be_bytes([s[0], s[1]])
+        })
+    };
+    let read_u32 = |b: &[u8], off: usize| -> Option<u32> {
+        let s = b.get(off..off + 4)?;
+        Some(if little {
+            u32::from_le_bytes([s[0], s[1], s[2], s[3]])
+        } else {
+            u32::from_be_bytes([s[0], s[1], s[2], s[3]])
+        })
+    };
+    let Some(ifd0) = read_u32(tiff, 4).map(|v| v as usize) else {
+        return;
+    };
+    let Some(count) = read_u16(tiff, ifd0).map(|v| v as usize) else {
+        return;
+    };
+    for i in 0..count {
+        let entry = ifd0 + 2 + i * 12;
+        let Some(tag) = read_u16(tiff, entry) else {
+            return;
+        };
+        if tag == 0x0112 {
+            // Orientation tag (SHORT = 1)
+            let val_bytes = if little { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
+            if entry + 10 <= tiff.len() {
+                tiff[entry + 8] = val_bytes[0];
+                tiff[entry + 9] = val_bytes[1];
+            }
+            return;
+        }
+    }
+}
+
+/// Inserts a JPEG APP1 EXIF segment immediately after the SOI (`FF D8`) marker.
+pub fn inject_jpeg_app1_segment(jpeg: &[u8], app1_seg: &[u8]) -> Vec<u8> {
+    if jpeg.len() < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
+        return jpeg.to_vec();
+    }
+    let mut out = Vec::with_capacity(jpeg.len() + app1_seg.len());
+    out.extend_from_slice(&jpeg[..2]);
+    out.extend_from_slice(app1_seg);
+    out.extend_from_slice(&jpeg[2..]);
+    out
 }
 
 #[cfg(test)]

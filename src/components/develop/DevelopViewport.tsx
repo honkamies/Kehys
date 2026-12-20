@@ -7,12 +7,14 @@ import {
   Compass,
   CopyPlus,
   Crop,
+  Eraser,
   Eye,
   FlipHorizontal,
   FlipVertical,
   Hand,
   Maximize2,
   Pencil,
+  Pipette,
   RotateCcw,
   RotateCw,
   Sparkles,
@@ -85,6 +87,8 @@ export const DevelopViewport: React.FC = () => {
     liveThumbs,
     thumbVersions,
     setLiveThumb,
+    addHealSpot,
+    removeHealSpot,
     setStatusMessage,
   } = useAppStore();
 
@@ -98,9 +102,19 @@ export const DevelopViewport: React.FC = () => {
   const [draggingSplit, setDraggingSplit] = useState(false);
   const panStart = useRef({ mx: 0, my: 0, px: 0, py: 0 });
 
-  // Brush / Gradient drag state
+  // Brush / Gradient / Heal / Pin drag state
   const drawingMaskRef = useRef(false);
   const gradStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pinDragRef = useRef<{
+    layerId: string;
+    compId: string;
+    kind: 'linear_p0' | 'linear_p1' | 'linear_mid' | 'radial_center' | 'radial_rx' | 'radial_ry';
+    startX: number;
+    startY: number;
+    orig: Record<string, number>;
+  } | null>(null);
+  const [healRadius, setHealRadius] = useState(0.025);
+  const [healCustomSrc, setHealCustomSrc] = useState<{ x: number; y: number } | null>(null);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [altHeld, setAltHeld] = useState(false);
   const [brushHud, setBrushHud] = useState<string | null>(null);
@@ -251,28 +265,52 @@ export const DevelopViewport: React.FC = () => {
     };
   }, [activePath, recipe.aiDenoiseEnabled, recipe.aiDenoiseModel]);
 
-  // Load any AI mask PNGs referenced in recipe.masks
+  // Listen for Auto Tone trigger from DevelopRightPanel
   useEffect(() => {
-    if (!activePath || !engineRef.current) return;
-    for (const layer of recipe.masks) {
-      for (const comp of layer.components) {
-        if (comp.shape.kind === 'ai_mask') {
-          const mid = comp.shape.maskId;
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => {
-            engineRef.current?.setAiMaskImage(mid, img);
-            setImgVersion((v) => v + 1);
-          };
-          img.src = buildMediaUrl('mask', {
-            path: activePath,
-            id: mid,
-            t: maskRefreshNonce,
-          });
-        }
-      }
+    const onAutoTone = () => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      const auto = eng.computeAutoTone();
+      if (!auto) return;
+      commitHistoryPoint(structuredClone(useAppStore.getState().recipe));
+      patchRecipe(auto);
+      setStatusMessage(
+        `Auto Tone applied (Exp ${(auto.exposure ?? 0) >= 0 ? '+' : ''}${auto.exposure}, Hi ${auto.highlights}, Sh +${auto.shadows}).`
+      );
+    };
+    window.addEventListener('kehys-auto-tone', onAutoTone);
+    return () => window.removeEventListener('kehys-auto-tone', onAutoTone);
+  }, [commitHistoryPoint, patchRecipe, setStatusMessage]);
+
+  // Load any AI mask PNGs referenced in recipe.masks (keyed strictly by mask IDs so slider drags never re-fetch!)
+  const aiMaskIdsKey = recipe.masks
+    .flatMap((l) => l.components.filter((c) => c.shape.kind === 'ai_mask').map((c) => (c.shape.kind === 'ai_mask' ? c.shape.maskId : '')))
+    .filter(Boolean)
+    .sort()
+    .join('|');
+
+  useEffect(() => {
+    if (!activePath || !engineRef.current || !aiMaskIdsKey) return;
+    let cancelled = false;
+    const ids = aiMaskIdsKey.split('|').filter(Boolean);
+    for (const mid of ids) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        if (cancelled || !engineRef.current) return;
+        engineRef.current.setAiMaskImage(mid, img);
+        setImgVersion((v) => v + 1);
+      };
+      img.src = buildMediaUrl('mask', {
+        path: activePath,
+        id: mid,
+        t: maskRefreshNonce,
+      });
     }
-  }, [activePath, recipe.masks, maskRefreshNonce]);
+    return () => {
+      cancelled = true;
+    };
+  }, [activePath, aiMaskIdsKey, maskRefreshNonce]);
 
   // Render WebGL2 frame whenever recipe, hover preset preview, or viewport state updates
   useEffect(() => {
@@ -353,10 +391,21 @@ export const DevelopViewport: React.FC = () => {
         const tctx = tc.getContext('2d');
         if (!tctx) return;
         tctx.drawImage(c, 0, 0, tw, th);
-        const dataUrl = tc.toDataURL('image/jpeg', 0.85);
-        setLiveThumb(capturePath, dataUrl);
         if (persistDisk) {
+          const dataUrl = tc.toDataURL('image/jpeg', 0.85);
+          setLiveThumb(capturePath, dataUrl);
           saveEditedThumb(capturePath, dataUrl, 420).catch(() => {});
+        } else {
+          // Async toBlob avoids stalling the main thread while dragging sliders!
+          tc.toBlob(
+            (blob) => {
+              if (!blob) return;
+              const objUrl = URL.createObjectURL(blob);
+              setLiveThumb(capturePath, objUrl);
+            },
+            'image/jpeg',
+            0.82
+          );
         }
       };
 
@@ -595,6 +644,52 @@ export const DevelopViewport: React.FC = () => {
     const pt = getNormCanvasCoords(e);
     if (!pt) return;
 
+    // White Balance Eyedropper (W): click neutral grey/white surface to compute Temp & Tint
+    if (activeTool === 'wb_picker' && engineRef.current) {
+      e.preventDefault();
+      const suv = engineRef.current.mapViewportToSourceUv(pt.x, pt.y, recipe, false);
+      const rgb = engineRef.current.sampleSourceRgb(suv.x, suv.y, 2);
+      if (rgb) {
+        const [r, g, b] = rgb;
+        const avg = Math.max(0.05, (r + g + b) / 3);
+        const temp = Math.round(Math.max(-100, Math.min(100, ((b - r) / avg) * 165)));
+        const tint = Math.round(Math.max(-100, Math.min(100, ((g - 0.5 * (r + b)) / avg) * 180)));
+        snapshot();
+        patchRecipe({ temperature: temp, tint });
+        setStatusMessage(`White Balance sampled (Temp ${temp > 0 ? '+' : ''}${temp}, Tint ${tint > 0 ? '+' : ''}${tint}).`);
+      }
+      setActiveTool('hand');
+      return;
+    }
+
+    // Spot Healing / Dust Removal (Q): Alt-click picks custom source, click heals spot
+    if (activeTool === 'heal' && engineRef.current) {
+      e.preventDefault();
+      const suv = engineRef.current.mapViewportToSourceUv(pt.x, pt.y, recipe, false);
+      if (e.altKey) {
+        setHealCustomSrc({ x: suv.x, y: suv.y });
+        setStatusMessage('Heal source point set — click a blemish or dust spot to heal.');
+        return;
+      }
+      // Smart default clean sample offset just to the side of the blemish (stays inside frame)
+      const dx = suv.x > 0.5 ? -healRadius * 2.4 : healRadius * 2.4;
+      const dy = suv.y > 0.8 ? -healRadius * 1.6 : healRadius * 0.6;
+      const srcX = healCustomSrc ? healCustomSrc.x : Math.min(0.99, Math.max(0.01, suv.x + dx));
+      const srcY = healCustomSrc ? healCustomSrc.y : Math.min(0.99, Math.max(0.01, suv.y + dy));
+      addHealSpot({
+        id: `heal_${Date.now().toString(36)}`,
+        dstX: suv.x,
+        dstY: suv.y,
+        srcX,
+        srcY,
+        radius: healRadius,
+        feather: 0.45,
+      });
+      setHealCustomSrc(null);
+      setStatusMessage('Heal spot added (Alt-click to choose custom source, or press Esc when done).');
+      return;
+    }
+
     // SAM Click-to-Mask (Super Select AI)
     if (activeTool === 'mask_sam' && activeMaskId && activePath) {
       e.preventDefault();
@@ -756,6 +851,46 @@ export const DevelopViewport: React.FC = () => {
       return;
     }
 
+    if (pinDragRef.current && engineRef.current) {
+      const pd = pinDragRef.current;
+      const pt = getNormCanvasCoords(e);
+      if (!pt) return;
+      const suv = engineRef.current.mapViewportToSourceUv(pt.x, pt.y, recipe, false);
+      const d = pd.orig;
+      updateRecipe((r) => {
+        const layer = r.masks.find((m) => m.id === pd.layerId);
+        const comp = layer?.components.find((c) => c.id === pd.compId);
+        if (!comp) return r;
+        if (comp.shape.kind === 'linear') {
+          if (pd.kind === 'linear_p0') {
+            comp.shape.x0 = suv.x;
+            comp.shape.y0 = suv.y;
+          } else if (pd.kind === 'linear_p1') {
+            comp.shape.x1 = suv.x;
+            comp.shape.y1 = suv.y;
+          } else if (pd.kind === 'linear_mid') {
+            const dx = suv.x - d.mx;
+            const dy = suv.y - d.my;
+            comp.shape.x0 = Math.min(1, Math.max(0, d.x0 + dx));
+            comp.shape.y0 = Math.min(1, Math.max(0, d.y0 + dy));
+            comp.shape.x1 = Math.min(1, Math.max(0, d.x1 + dx));
+            comp.shape.y1 = Math.min(1, Math.max(0, d.y1 + dy));
+          }
+        } else if (comp.shape.kind === 'radial') {
+          if (pd.kind === 'radial_center') {
+            comp.shape.cx = Math.min(1, Math.max(0, suv.x));
+            comp.shape.cy = Math.min(1, Math.max(0, suv.y));
+          } else if (pd.kind === 'radial_rx') {
+            comp.shape.rx = Math.min(0.9, Math.max(0.02, Math.abs(suv.x - comp.shape.cx)));
+          } else if (pd.kind === 'radial_ry') {
+            comp.shape.ry = Math.min(0.9, Math.max(0.02, Math.abs(suv.y - comp.shape.cy)));
+          }
+        }
+        return r;
+      });
+      return;
+    }
+
     if (draggingSplit) {
       const pt = getNormCanvasCoords(e);
       if (pt) setSplitPos(pt.x);
@@ -836,6 +971,7 @@ export const DevelopViewport: React.FC = () => {
     }
 
     cropDragRef.current = null;
+    pinDragRef.current = null;
     setDraggingPan(false);
     setDraggingSplit(false);
     drawingMaskRef.current = false;
@@ -924,9 +1060,23 @@ export const DevelopViewport: React.FC = () => {
           <button
             className={`btn btn-icon ${activeTool === 'horizon' ? 'btn-active' : 'btn-ghost'}`}
             onClick={() => setActiveTool(activeTool === 'horizon' ? 'hand' : 'horizon')}
-            title="Draw Horizon Level Line"
+            title="Draw Horizon Level Line (H)"
           >
             <Compass size={14} />
+          </button>
+          <button
+            className={`btn btn-icon ${activeTool === 'wb_picker' ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => setActiveTool(activeTool === 'wb_picker' ? 'hand' : 'wb_picker')}
+            title="White Balance Eyedropper (W)"
+          >
+            <Pipette size={14} />
+          </button>
+          <button
+            className={`btn btn-icon ${activeTool === 'heal' ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => setActiveTool(activeTool === 'heal' ? 'hand' : 'heal')}
+            title="Spot Healing / Dust Removal (Q)"
+          >
+            <Eraser size={14} />
           </button>
 
           <div style={{ width: 1, height: 18, background: 'var(--border)', margin: '0 3px' }} />
@@ -1008,9 +1158,9 @@ export const DevelopViewport: React.FC = () => {
         className="viewport-stage"
         style={{
           cursor:
-            activeTool === 'mask_brush' || activeTool === 'mask_erase'
+            activeTool === 'mask_brush' || activeTool === 'mask_erase' || activeTool === 'heal'
               ? 'none'
-              : activeTool === 'mask_sam' || activeTool === 'horizon'
+              : activeTool === 'mask_sam' || activeTool === 'horizon' || activeTool === 'wb_picker'
                 ? 'crosshair'
                 : zoom > 0 && activeTool !== 'crop'
                   ? 'grab'
@@ -1027,6 +1177,15 @@ export const DevelopViewport: React.FC = () => {
         onPointerLeave={() => setCursorPos(null)}
         onWheel={(e) => {
           if (activeTool === 'crop') return;
+
+          if (activeTool === 'heal') {
+            e.preventDefault();
+            const dir = e.deltaY < 0 ? 1 : -1;
+            const next = Math.min(0.14, Math.max(0.006, +(healRadius + dir * 0.004).toFixed(3)));
+            setHealRadius(next);
+            flashBrushHud(`Heal ${Math.round(next * 100)}%`);
+            return;
+          }
 
           // Modern Mask Brush scroll controls:
           // - Wheel or Ctrl+Wheel: Brush Size
@@ -1303,8 +1462,211 @@ export const DevelopViewport: React.FC = () => {
             {activeTool === 'mask_sam' && 'Super Select AI — Left-click object (+), Right-click exclude (-)'}
             {activeTool === 'crop' && 'Crop Active — Drag corners or box, then click Done (or press R / Esc)'}
             {activeTool === 'horizon' && 'Horizon Level — Click & drag a line along a tilted horizon or vertical edge'}
+            {activeTool === 'wb_picker' && 'White Balance Eyedropper — Click any neutral grey or white area to balance color'}
+            {activeTool === 'heal' && 'Spot Heal — Click blemish to heal • Alt-Click to pick source • Scroll: Size • Esc: Done'}
           </div>
         )}
+
+        {/* On-Canvas Heal Spot Pins & Delete Controls (shown when Heal tool is active) */}
+        {activeTool === 'heal' && canvasBox.width > 0 && (recipe.healSpots?.length ?? 0) > 0 && (
+          <div
+            style={{
+              position: 'absolute',
+              left: canvasBox.left,
+              top: canvasBox.top,
+              width: canvasBox.width,
+              height: canvasBox.height,
+              pointerEvents: 'none',
+              zIndex: 22,
+            }}
+          >
+            {recipe.healSpots.map((sp) => {
+              const crop = recipe.crop;
+              const vx = (sp.dstX - crop.x) / Math.max(0.05, crop.w);
+              const vy = (sp.dstY - crop.y) / Math.max(0.05, crop.h);
+              if (vx < 0 || vx > 1 || vy < 0 || vy > 1) return null;
+              const d = sp.radius * Math.min(canvasBox.width, canvasBox.height) * 2;
+              return (
+                <div
+                  key={sp.id}
+                  style={{
+                    position: 'absolute',
+                    left: `${vx * 100}%`,
+                    top: `${vy * 100}%`,
+                    width: Math.max(14, d),
+                    height: Math.max(14, d),
+                    transform: 'translate(-50%, -50%)',
+                    borderRadius: '50%',
+                    border: '1.5px dashed rgba(229,169,60,0.85)',
+                    pointerEvents: 'auto',
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <button
+                    title="Delete heal spot"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeHealSpot(sp.id);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      top: -7,
+                      right: -7,
+                      width: 14,
+                      height: 14,
+                      borderRadius: '50%',
+                      background: 'rgba(18,18,18,0.9)',
+                      border: '1px solid #ef4444',
+                      color: '#ef4444',
+                      fontSize: 9,
+                      lineHeight: '10px',
+                      padding: 0,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Draggable On-Canvas Gradient Pins for Active Linear & Radial Masks */}
+        {activeMaskId &&
+          activeTool !== 'crop' &&
+          activeTool !== 'horizon' &&
+          activeTool !== 'heal' &&
+          activeTool !== 'wb_picker' &&
+          canvasBox.width > 0 &&
+          (() => {
+            const activeLayer = recipe.masks.find((m) => m.id === activeMaskId);
+            if (!activeLayer || !activeLayer.enabled) return null;
+            const crop = recipe.crop;
+            const toVp = (sx: number, sy: number) => ({
+              x: (sx - crop.x) / Math.max(0.05, crop.w),
+              y: (sy - crop.y) / Math.max(0.05, crop.h),
+            });
+            const startPin = (
+              e: React.PointerEvent,
+              compId: string,
+              kind: 'linear_p0' | 'linear_p1' | 'linear_mid' | 'radial_center' | 'radial_rx' | 'radial_ry',
+              orig: Record<string, number>
+            ) => {
+              e.stopPropagation();
+              snapshot();
+              pinDragRef.current = { layerId: activeLayer.id, compId, kind, startX: e.clientX, startY: e.clientY, orig };
+              (e.currentTarget as Element).setPointerCapture(e.pointerId);
+            };
+            return (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: canvasBox.left,
+                  top: canvasBox.top,
+                  width: canvasBox.width,
+                  height: canvasBox.height,
+                  pointerEvents: 'none',
+                  zIndex: 23,
+                }}
+              >
+                {activeLayer.components.map((comp) => {
+                  if (comp.shape.kind === 'linear') {
+                    const p0 = toVp(comp.shape.x0, comp.shape.y0);
+                    const p1 = toVp(comp.shape.x1, comp.shape.y1);
+                    const mid = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+                    const midSrc = { mx: (comp.shape.x0 + comp.shape.x1) / 2, my: (comp.shape.y0 + comp.shape.y1) / 2, x0: comp.shape.x0, y0: comp.shape.y0, x1: comp.shape.x1, y1: comp.shape.y1 };
+                    return (
+                      <React.Fragment key={comp.id}>
+                        <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
+                          <line
+                            x1={`${p0.x * 100}%`}
+                            y1={`${p0.y * 100}%`}
+                            x2={`${p1.x * 100}%`}
+                            y2={`${p1.y * 100}%`}
+                            stroke="rgba(229,169,60,0.85)"
+                            strokeWidth={1.5}
+                            strokeDasharray="5 4"
+                          />
+                        </svg>
+                        <div
+                          className="mask-pin-handle"
+                          title="Drag start of gradient"
+                          style={{ left: `${p0.x * 100}%`, top: `${p0.y * 100}%`, background: '#e5a93c' }}
+                          onPointerDown={(e) => startPin(e, comp.id, 'linear_p0', midSrc)}
+                          onPointerMove={handleStagePointerMove}
+                          onPointerUp={handleStagePointerUp}
+                        />
+                        <div
+                          className="mask-pin-handle center"
+                          title="Drag to move gradient"
+                          style={{ left: `${mid.x * 100}%`, top: `${mid.y * 100}%` }}
+                          onPointerDown={(e) => startPin(e, comp.id, 'linear_mid', midSrc)}
+                          onPointerMove={handleStagePointerMove}
+                          onPointerUp={handleStagePointerUp}
+                        />
+                        <div
+                          className="mask-pin-handle"
+                          title="Drag end of gradient"
+                          style={{ left: `${p1.x * 100}%`, top: `${p1.y * 100}%`, background: '#60a5fa' }}
+                          onPointerDown={(e) => startPin(e, comp.id, 'linear_p1', midSrc)}
+                          onPointerMove={handleStagePointerMove}
+                          onPointerUp={handleStagePointerUp}
+                        />
+                      </React.Fragment>
+                    );
+                  }
+                  if (comp.shape.kind === 'radial') {
+                    const c = toVp(comp.shape.cx, comp.shape.cy);
+                    const rx = toVp(comp.shape.cx + comp.shape.rx, comp.shape.cy);
+                    const ry = toVp(comp.shape.cx, comp.shape.cy + comp.shape.ry);
+                    return (
+                      <React.Fragment key={comp.id}>
+                        <div
+                          style={{
+                            position: 'absolute',
+                            left: `${c.x * 100}%`,
+                            top: `${c.y * 100}%`,
+                            width: `${(Math.abs(rx.x - c.x) * 2) * 100}%`,
+                            height: `${(Math.abs(ry.y - c.y) * 2) * 100}%`,
+                            transform: 'translate(-50%, -50%)',
+                            border: '1.5px dashed rgba(229,169,60,0.85)',
+                            borderRadius: '50%',
+                            pointerEvents: 'none',
+                          }}
+                        />
+                        <div
+                          className="mask-pin-handle center"
+                          title="Drag to move radial mask"
+                          style={{ left: `${c.x * 100}%`, top: `${c.y * 100}%` }}
+                          onPointerDown={(e) => startPin(e, comp.id, 'radial_center', {})}
+                          onPointerMove={handleStagePointerMove}
+                          onPointerUp={handleStagePointerUp}
+                        />
+                        <div
+                          className="mask-pin-handle"
+                          title="Drag to resize width"
+                          style={{ left: `${rx.x * 100}%`, top: `${rx.y * 100}%`, cursor: 'ew-resize' }}
+                          onPointerDown={(e) => startPin(e, comp.id, 'radial_rx', {})}
+                          onPointerMove={handleStagePointerMove}
+                          onPointerUp={handleStagePointerUp}
+                        />
+                        <div
+                          className="mask-pin-handle"
+                          title="Drag to resize height"
+                          style={{ left: `${ry.x * 100}%`, top: `${ry.y * 100}%`, cursor: 'ns-resize' }}
+                          onPointerDown={(e) => startPin(e, comp.id, 'radial_ry', {})}
+                          onPointerMove={handleStagePointerMove}
+                          onPointerUp={handleStagePointerUp}
+                        />
+                      </React.Fragment>
+                    );
+                  }
+                  return null;
+                })}
+              </div>
+            );
+          })()}
 
         {/* Split-Screen Draggable Compare Curtain (Pixel-Aligned to Image Canvas!) */}
         {beforeAfterMode === 'split' && canvasBox.width > 0 && (
@@ -1430,12 +1792,15 @@ export const DevelopViewport: React.FC = () => {
           </div>
         )}
 
-        {/* Pro Dual-Ring Brush Cursor (Outer = Size, Inner Dashed = Feather Core) */}
-        {(activeTool === 'mask_brush' || activeTool === 'mask_erase') && cursorPos && canvasRef.current && (() => {
-          const outerD = brushRadius * Math.min(canvasRef.current.clientWidth, canvasRef.current.clientHeight) * 2;
-          const innerD = Math.max(4, outerD * (1 - Math.min(0.95, Math.max(0, brushFeather))));
+        {/* Pro Dual-Ring Brush / Spot Heal Cursor (Outer = Size, Inner Dashed = Feather Core) */}
+        {(activeTool === 'mask_brush' || activeTool === 'mask_erase' || activeTool === 'heal') && cursorPos && canvasRef.current && (() => {
+          const isHeal = activeTool === 'heal';
+          const activeR = isHeal ? healRadius : brushRadius;
+          const activeF = isHeal ? 0.45 : brushFeather;
+          const outerD = activeR * Math.min(canvasRef.current.clientWidth, canvasRef.current.clientHeight) * 2;
+          const innerD = Math.max(4, outerD * (1 - Math.min(0.95, Math.max(0, activeF))));
           const isErasing = activeTool === 'mask_erase' ? !altHeld : altHeld;
-          const ringColor = isErasing ? '#60a5fa' : '#f87171';
+          const ringColor = isHeal ? (altHeld ? '#38bdf8' : '#e5a93c') : isErasing ? '#60a5fa' : '#f87171';
           return (
             <div
               style={{

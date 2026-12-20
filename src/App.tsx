@@ -195,6 +195,10 @@ export const App: React.FC = () => {
         s.setActiveTool(s.activeTool === 'crop' ? 'hand' : 'crop');
       } else if (key === 'h' && s.module === 'develop') {
         s.setActiveTool(s.activeTool === 'horizon' ? 'hand' : 'horizon');
+      } else if (key === 'q' && s.module === 'develop') {
+        s.setActiveTool(s.activeTool === 'heal' ? 'hand' : 'heal');
+      } else if (key === 'w' && s.module === 'develop') {
+        s.setActiveTool(s.activeTool === 'wb_picker' ? 'hand' : 'wb_picker');
       } else if (key === 'b' && s.module === 'develop') {
         if (s.activeTool === 'mask_brush') {
           s.setActiveTool('hand');

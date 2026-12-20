@@ -17,6 +17,9 @@ export const DevelopPresetsSidebar: React.FC = () => {
     presetHoverPreviewEnabled,
     setPresetHoverPreviewEnabled,
     hoverPresetPreview,
+    presetBlend,
+    setPresetBlendAmount,
+    clearPresetBlend,
   } = useAppStore();
 
   if (!presetsSidebarOpen) {
@@ -84,6 +87,76 @@ export const DevelopPresetsSidebar: React.FC = () => {
               : 'Hover preview paused'}
         </div>
       </div>
+
+      {/* Preset Amount Slider (0–200%) shown right after applying a preset */}
+      {presetBlend && (
+        <div
+          style={{
+            padding: '8px 10px',
+            borderBottom: '1px solid var(--border)',
+            background: 'rgba(229,169,60,0.08)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 5,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 600,
+                color: 'var(--accent)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={presetBlend.label}
+            >
+              Amount: {presetBlend.label}
+            </span>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-1)', fontWeight: 700 }}>
+              {presetBlend.amount}%
+            </span>
+          </div>
+          <input
+            type="range"
+            className="lr-slider"
+            min={0}
+            max={200}
+            step={1}
+            value={presetBlend.amount}
+            onChange={(e) => setPresetBlendAmount(Number(e.target.value))}
+          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <button
+              className="btn btn-ghost"
+              style={{ padding: '1px 5px', fontSize: 10 }}
+              onClick={() => setPresetBlendAmount(100)}
+            >
+              100%
+            </button>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                className="btn btn-ghost"
+                style={{ padding: '1px 5px', fontSize: 10 }}
+                onClick={() => {
+                  setPresetBlendAmount(0);
+                  clearPresetBlend();
+                }}
+              >
+                Revert
+              </button>
+              <button
+                className="btn btn-primary"
+                style={{ padding: '1px 7px', fontSize: 10 }}
+                onClick={clearPresetBlend}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="panel-scroll">
         <PresetsPanel />

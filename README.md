@@ -28,7 +28,7 @@ Modern RAW editors shouldn't force you into a fragile gigabyte catalog database,
 - **No Catalog. Ever.** Browse your real OS folder hierarchy and drives directly. Every edit, rating, flag, color label, and mask layer lives in a lightweight human-readable `.kehys.json` sidecar right beside your photo. Move, rename, or back up folders in Explorer/Finder and your edits always follow.
 - **Zero-Space Virtual Copies (Without a Catalog!):** Create unlimited independent versions of any RAW or JPEG photo (e.g. *Color Master*, *B&W Print*, *16:9 Social*) using `Ctrl+Shift+D` or `Ctrl+'`. Each Virtual Copy is just a ~2 KB `.vc_<N>.kehys.json` sidecar sharing the exact same original photo on disk—**0 bytes duplicated**, independent edits/crops/masks/ratings, live edited thumbnails, and automatic copy-name suffixing on export.
 - **★ Per-Slider Develop Favorites (A First-of-Its-Kind Darkroom Workflow):** Tired of scrolling through 7 collapsible panels to tweak *Exposure*, *Clarity*, *AI Denoise*, *Sharpening*, and *Vignette* on every photo? Hover **any individual slider or toggle** across Develop and click **★** to pin it into your personal **★ Favorites** panel at the very top—complete with ↑/↓ custom ordering.
-- **Dedicated Left Presets Sidebar with Folders & Instant Hover Preview:** Organize custom presets into collapsible folders with drag-and-drop, and hover any preset for zero-lag (< 1 ms) live WebGL2 preview on both the main canvas and a Navigator mini-preview window.
+- **Dedicated Left Presets Sidebar, Folders, Hover Preview & Amount Slider (0–200%):** Organize custom presets into collapsible folders with drag-and-drop, hover any preset for zero-lag (< 1 ms) live WebGL2 preview, and dial the **Amount** slider smoothly from `0%` to `200%` right after applying.
 - **All-Core Batched RAW Preview Engine & Live Edited Thumbnails:** Saturates all logical CPU cores (tested on 32-thread workstations via `rayon`), extracts embedded camera JPEG previews + EXIF from only the first 3.5 MB header (~1–3 ms per RAW), and updates Browse grid & Develop filmstrip thumbnails **live** as you edit.
 - **100% Free, Local, Account-Free AI Denoise & AI Masking:** Powered natively by Rust `ort` (ONNX Runtime) with **DirectML** (Windows DX12 GPU), **CoreML** (macOS Apple Silicon / Neural Engine), and **CPU Safe Mode**—downloading open-source Hugging Face weights directly with built-in ETag update checks, diagnostic logs, and zero accounts required.
 - **60 FPS WebGL2 Darkroom + 32-Bit Float Rust Export Parity:** Interactive GPU fragment shaders drive live editing, RGB histogram, and multi-layer masking at 60 FPS, while a parallel Rust `f32` pipeline renders full-sensor-resolution exports up to 16-bit archival TIFF.
@@ -61,15 +61,15 @@ One-click downloads from public Hugging Face repositories with live MB/s progres
 - **Dedicated Left Presets Sidebar & Folders:** Always visible alongside Develop & Masks (collapsible via edge nudge handles or `F7` / `F8` / `Tab`), featuring custom preset folders with drag-and-drop, selective `.kehys-preset.json` saving/import/export, and **instant WebGL2 hover preview** on both the Navigator mini-preview and main canvas.
 - **★ Per-Slider Favorites:** Pin & reorder any individual control from Basic, Presence, Detail/AI Denoise, Effects, or Crop into your custom top panel.
 - **Under-Image Crop, Horizon, Compare & Virtual Copy Bar:** Interactive 8-handle Crop Box (`R`) with aspect presets (`Free`, `Orig`, `3:2`, `4:5`, `16:9`, `1:1`) and `Enter`/double-click auto-zoom-to-fit, **Draw-Horizon-Line Auto-Leveler** (`H`), live straighten slider with alignment grid, pixel-aligned Split Compare (`S`), quick Virtual Copy creation/rename, 90° rotate, flip H/V, and perspective keystone correction.
-- **Tone & Color:** **Brilliance AI** (adaptive shadow lift + highlight protection + vibrance), Temperature, Tint, Exposure (`±5 EV`), Contrast, Highlights, Shadows, Whites, Blacks.
+- **Tone, Color & Quick Retouch:** **Auto Tone**, **White Balance Eyedropper (`W`)**, **Spot Healing / Dust Removal (`Q`)** (non-destructive cloning in both WebGL2 & Rust export), **Brilliance AI** (adaptive shadow lift + highlight protection + vibrance), Temperature, Tint, Exposure (`±5 EV`), Contrast, Highlights, Shadows, Whites, Blacks.
 - **Presence & Curves:** Texture, Clarity, Dehaze, Vibrance, Saturation, and an interactive **RGB / R / G / B Spline Tone Curve** (monotone Fritsch-Carlson cubic Hermite LUT).
 - **Color Grading & Selective Color:** 8-band **HSL Mixer** (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta) + **3-Way Color Grading Wheels** (Shadows, Midtones, Highlights + Balance).
-- **Effects & Finishing:** Black & White conversion, Dynamic Contrast, Orton Glow, Vignette (Amount / Midpoint / Feather), Film Grain, and Edge-Masked Unsharp Mask Sharpening.
+- **Effects & Finishing:** Black & White conversion, Dynamic Contrast, Orton Glow, Vignette (Amount / Midpoint / **Roundness** / Feather), Film Grain (Amount / Size / **Roughness**), and Edge-Masked Unsharp Mask Sharpening.
 - **Pro Inspection Tools:** Live RGB + Luminance Histogram with Shadow/Highlight Clipping warnings (`J`), Before/After toggle (`\`), draggable Split-Screen curtain, Zoom (`Fit` / `150%` / `250%` / wheel) & Pan, 11 built-in studio presets + save custom presets, and a synchronized bottom filmstrip.
 
 ### 3. Non-Destructive Multi-Layer Masking & Local AI
 - **Unlimited Mask Layers:** Independent local Exposure, Contrast, Highlights, Shadows, Temperature, Tint, Saturation, Clarity, Dehaze, and Sharpness per layer, with Opacity, Invert, and Ruby Mask Overlay (`O`).
-- **Manual & Parametric Masks:** Linear Gradient, Radial Gradient, Pressure-Smooth Brush & Eraser (stored as compact vector strokes in `.kehys.json`), full-res GPU **Luminosity Range**, and **Color Range** masks.
+- **Manual & Parametric Masks:** Linear & Radial Gradients with **draggable on-canvas pins**, Pressure-Smooth Brush & Eraser (stored as compact vector strokes in `.kehys.json`), full-res GPU **Luminosity Range**, and **Color Range** masks — all locked in **source image coordinates** so masks never drift under crop, rotate, or straighten.
 - **Free Local AI Models (ONNX Runtime — DirectML / CoreML / CPU):**
   | Model | Role | License | Size |
   | :--- | :--- | :--- | :--- |
@@ -108,12 +108,13 @@ One-click downloads from public Hugging Face repositories with live MB/s progres
 | `Enter` / `Space` | Open photo in **Develop** / Toggle `Fit ↔ 150%` zoom | `Home` / `End` | Jump to first / last photo |
 | `G` / `D` | Switch to **Browse** / **Develop** | `Z` / `+` / `-` / `0` | Zoom toggle / In / Out / Fit |
 | `R` / `H` | Interactive **Crop** / **Horizon Level Line** | `\` / `S` | Before-After / Split-Screen Curtain |
-| `O` / `J` | Ruby Mask Overlay / Highlight-Shadow Clipping | `B` / `Alt-hold` | Toggle Mask Brush / Temporary Eraser |
-| `Scroll` / `Ctrl+Scroll` | Mask Brush **Size** (`[` / `]`) | `Shift+Scroll` / `Alt+Scroll` | Mask Brush **Feather** (`Shift+[` / `]`) / **Flow** |
-| `1` – `5` / `6` – `9` | Star Ratings / Color Labels | `P` / `X` / `U` | Pick / Reject / Unflag |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo | `Ctrl+Shift+C` / `V` | Copy / Paste Develop Settings |
-| `Tab` / `F7` / `F8` | Hide/Show Both Panels / Presets / Develop | `Ctrl+Shift+D` / `Ctrl+'` | Create **Virtual Copy** (0 bytes duplicated) |
-| `Ctrl+A` / `Ctrl+E` | Select All (Browse) / Open Batch Export | `Double-Click Slider` | Reset slider to default |
+| `Q` / `W` | **Spot Heal** / **White Balance Eyedropper** | `O` / `J` | Ruby Mask Overlay / Highlight-Shadow Clipping |
+| `B` / `Alt-hold` | Toggle Mask Brush / Temporary Eraser | `Scroll` / `Ctrl+Scroll` | Mask Brush / Heal **Size** (`[` / `]`) |
+| `Shift+Scroll` / `Alt+Scroll` | Mask Brush **Feather** (`Shift+[` / `]`) / **Flow** | `1` – `5` / `6` – `9` | Star Ratings / Color Labels |
+| `P` / `X` / `U` | Pick / Reject / Unflag | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
+| `Ctrl+Shift+C` / `V` | Copy / Paste Develop Settings | `Tab` / `F7` / `F8` | Hide/Show Both Panels / Presets / Develop |
+| `Ctrl+Shift+D` / `Ctrl+'` | Create **Virtual Copy** (0 bytes duplicated) | `Ctrl+A` / `Ctrl+E` | Select All (Browse) / Open Batch Export |
+| `Double-Click Slider` | Reset slider to default | | |
 
 ---
 

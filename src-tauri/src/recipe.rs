@@ -191,6 +191,18 @@ pub struct MaskLayer {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HealSpot {
+    pub id: String,
+    pub dst_x: f32,
+    pub dst_y: f32,
+    pub src_x: f32,
+    pub src_y: f32,
+    pub radius: f32,
+    pub feather: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CropTransform {
     #[serde(default)]
     pub x: f32,
@@ -379,6 +391,8 @@ pub struct EditRecipe {
     pub crop: CropTransform,
     #[serde(default)]
     pub masks: Vec<MaskLayer>,
+    #[serde(default)]
+    pub heal_spots: Vec<HealSpot>,
 }
 
 impl Default for EditRecipe {
@@ -434,6 +448,7 @@ impl Default for EditRecipe {
             grain_roughness: 50.0,
             crop: CropTransform::default(),
             masks: Vec::new(),
+            heal_spots: Vec::new(),
         }
     }
 }

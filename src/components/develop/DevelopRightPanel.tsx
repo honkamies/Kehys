@@ -17,6 +17,7 @@ import {
   MousePointerClick,
   Palette,
   PanelRightClose,
+  Pipette,
   Plus,
   RotateCw,
   Sliders,
@@ -24,6 +25,7 @@ import {
   Star,
   Sun,
   Trash2,
+  Wand2,
 } from 'lucide-react';
 import { generateAiMask, prepareAiDenoise } from '../../api/tauri';
 import { useAppStore } from '../../store/appStore';
@@ -100,6 +102,7 @@ export const DevelopRightPanel: React.FC = () => {
     bumpMaskRefresh,
     developSidebarOpen,
     setDevelopSidebarOpen,
+    clearHealSpots,
     setStatusMessage,
   } = useAppStore();
 
@@ -953,6 +956,53 @@ export const DevelopRightPanel: React.FC = () => {
                 });
               }}
             >
+              {/* Auto Tone + White Balance Eyedropper + Spot Heal quick row */}
+              <div style={{ display: 'flex', gap: 5, marginBottom: 8 }}>
+                <button
+                  className="btn"
+                  style={{ flex: 1, justifyContent: 'center', padding: '4px 6px', fontSize: 10.5 }}
+                  onClick={() => window.dispatchEvent(new CustomEvent('kehys-auto-tone'))}
+                  title="Analyze image histogram and automatically balance Exposure, Highlights, Shadows, Whites, Blacks, Contrast & Vibrance"
+                >
+                  <Wand2 size={12} style={{ color: 'var(--accent)' }} />
+                  Auto Tone
+                </button>
+                <button
+                  className={`btn ${activeTool === 'wb_picker' ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, justifyContent: 'center', padding: '4px 6px', fontSize: 10.5 }}
+                  onClick={() => setActiveTool(activeTool === 'wb_picker' ? 'hand' : 'wb_picker')}
+                  title="White Balance Eyedropper (W) — Click any neutral grey or white surface"
+                >
+                  <Pipette size={12} />
+                  WB Pick (W)
+                </button>
+              </div>
+              {(recipe.healSpots?.length ?? 0) > 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '4px 7px',
+                    marginBottom: 8,
+                    borderRadius: 4,
+                    background: 'rgba(229,169,60,0.1)',
+                    border: '1px solid rgba(229,169,60,0.35)',
+                    fontSize: 10.5,
+                  }}
+                >
+                  <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                    Heal Spots: {recipe.healSpots.length} (Q)
+                  </span>
+                  <button
+                    className="btn btn-ghost"
+                    style={{ padding: '1px 5px', fontSize: 10, color: 'var(--danger)' }}
+                    onClick={() => clearHealSpots()}
+                  >
+                    Clear All
+                  </button>
+                </div>
+              )}
               {['brilliance', 'temperature', 'tint', 'exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'].map((id) =>
                 renderControl(id)
               )}

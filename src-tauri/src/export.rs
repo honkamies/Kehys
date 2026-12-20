@@ -1,4 +1,7 @@
-use crate::media::{read_exif_summary, rgb_f32_to_rgb16, rgb_f32_to_rgb8};
+use crate::media::{
+    extract_jpeg_exif_app1_normalized, inject_jpeg_app1_segment, read_exif_summary,
+    rgb_f32_to_rgb16, rgb_f32_to_rgb8,
+};
 use crate::pipeline::render_full_pipeline;
 use crate::sidecar::load_recipe;
 use image::imageops::FilterType;
@@ -213,11 +216,31 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
         '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
         '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        ',' => [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+        ':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
+        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+        '?' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
+        '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '&' => [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        '=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+        '\'' => [0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00],
+        '"' => [0x0A, 0x0A, 0x14, 0x00, 0x00, 0x00, 0x00],
+        'Ä' => [0x0A, 0x00, 0x0E, 0x11, 0x1F, 0x11, 0x11],
+        'Ö' => [0x0A, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E],
+        'Å' => [0x04, 0x0A, 0x0E, 0x11, 0x1F, 0x11, 0x11],
         '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
         '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
         '@' => [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E],
         '©' => [0x0E, 0x11, 0x15, 0x14, 0x15, 0x11, 0x0E],
-        _ => [0x00; 7],
+        _ => match ch {
+            'ä' => [0x0A, 0x00, 0x0E, 0x11, 0x1F, 0x11, 0x11],
+            'ö' => [0x0A, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E],
+            'å' => [0x04, 0x0A, 0x0E, 0x11, 0x1F, 0x11, 0x11],
+            _ => [0x00; 7],
+        },
     }
 }
 
@@ -290,6 +313,104 @@ fn draw_watermark_rgb8(img: &mut RgbImage, cfg: &ExportConfig) {
     }
 }
 
+fn draw_watermark_rgb16(
+    img: &mut image::ImageBuffer<Rgb<u16>, Vec<u16>>,
+    cfg: &ExportConfig,
+) {
+    let text = cfg.watermark_text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let (w, h) = img.dimensions();
+    let scale = ((cfg.watermark_size as f32 / 7.0) * (w.min(h) as f32 / 1200.0).max(0.6))
+        .round()
+        .clamp(1.0, 14.0) as u32;
+    let char_w = 6 * scale;
+    let text_w = (text.chars().count() as u32) * char_w;
+    let text_h = 7 * scale;
+    let margin = (w.min(h) / 36).max(16);
+
+    let (x0, y0) = match cfg.watermark_position.as_str() {
+        "top_left" => (margin, margin),
+        "top_right" => (w.saturating_sub(text_w + margin), margin),
+        "bottom_left" => (margin, h.saturating_sub(text_h + margin)),
+        "center" => (
+            w.saturating_sub(text_w) / 2,
+            h.saturating_sub(text_h) / 2,
+        ),
+        _ => (
+            w.saturating_sub(text_w + margin),
+            h.saturating_sub(text_h + margin),
+        ),
+    };
+
+    let alpha = (cfg.watermark_opacity / 100.0).clamp(0.05, 1.0);
+    for (ci, ch) in text.chars().enumerate() {
+        let rows = glyph_5x7(ch);
+        let gx = x0 + (ci as u32) * char_w;
+        for (ry, bits) in rows.iter().enumerate() {
+            for rx in 0..5u32 {
+                if (bits >> (4 - rx)) & 1 == 1 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let shx = gx + rx * scale + sx + scale / 2 + 1;
+                            let shy = y0 + (ry as u32) * scale + sy + scale / 2 + 1;
+                            if shx < w && shy < h {
+                                let p = img.get_pixel_mut(shx, shy);
+                                let sa = alpha * 0.45;
+                                *p = Rgb([
+                                    (p[0] as f32 * (1.0 - sa)) as u16,
+                                    (p[1] as f32 * (1.0 - sa)) as u16,
+                                    (p[2] as f32 * (1.0 - sa)) as u16,
+                                ]);
+                            }
+                            let px = gx + rx * scale + sx;
+                            let py = y0 + (ry as u32) * scale + sy;
+                            if px < w && py < h {
+                                let p = img.get_pixel_mut(px, py);
+                                *p = Rgb([
+                                    (p[0] as f32 * (1.0 - alpha) + 65535.0 * alpha) as u16,
+                                    (p[1] as f32 * (1.0 - alpha) + 65535.0 * alpha) as u16,
+                                    (p[2] as f32 * (1.0 - alpha) + 65535.0 * alpha) as u16,
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn unsharpen_rgb16(
+    src: &image::ImageBuffer<Rgb<u16>, Vec<u16>>,
+    amount: f32,
+) -> image::ImageBuffer<Rgb<u16>, Vec<u16>> {
+    let (w, h) = src.dimensions();
+    if w < 3 || h < 3 || amount <= 0.01 {
+        return src.clone();
+    }
+    let mut out = src.clone();
+    let k = (amount * 0.35).clamp(0.05, 0.9);
+    for y in 1..(h - 1) {
+        for x in 1..(w - 1) {
+            let c = src.get_pixel(x, y);
+            let mut dst = [0u16; 3];
+            for ch in 0..3 {
+                let avg = (src.get_pixel(x - 1, y)[ch] as f32
+                    + src.get_pixel(x + 1, y)[ch] as f32
+                    + src.get_pixel(x, y - 1)[ch] as f32
+                    + src.get_pixel(x, y + 1)[ch] as f32)
+                    * 0.25;
+                let v = c[ch] as f32 + (c[ch] as f32 - avg) * k;
+                dst[ch] = v.round().clamp(0.0, 65535.0) as u16;
+            }
+            out.put_pixel(x, y, Rgb(dst));
+        }
+    }
+    out
+}
+
 pub fn export_single_photo(
     photo_path: &Path,
     cfg: &ExportConfig,
@@ -328,6 +449,10 @@ pub fn export_single_photo(
         if tw != w || th != h {
             img16 = image::imageops::resize(&img16, tw, th, FilterType::Lanczos3);
         }
+        if sharpen_sigma > 0.0 {
+            img16 = unsharpen_rgb16(&img16, sharpen_sigma);
+        }
+        draw_watermark_rgb16(&mut img16, cfg);
         DynamicImage::ImageRgb16(img16)
             .save_with_format(&out_path, ImageFormat::Tiff)
             .map_err(|e| format!("Failed saving 16-bit TIFF: {}", e))?;
@@ -361,13 +486,20 @@ pub fn export_single_photo(
                 .map_err(|e| format!("WebP save failed: {}", e))?;
         }
         _ => {
-            let mut file = fs::File::create(&out_path).map_err(|e| e.to_string())?;
+            let mut jpeg_buf = std::io::Cursor::new(Vec::new());
             let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
-                &mut file,
+                &mut jpeg_buf,
                 cfg.quality.clamp(10, 100),
             );
             enc.encode_image(&img8)
                 .map_err(|e| format!("JPEG encode failed: {}", e))?;
+            let mut bytes = jpeg_buf.into_inner();
+            if cfg.keep_metadata {
+                if let Some(app1) = extract_jpeg_exif_app1_normalized(photo_path) {
+                    bytes = inject_jpeg_app1_segment(&bytes, &app1);
+                }
+            }
+            fs::write(&out_path, &bytes).map_err(|e| format!("JPEG write failed: {}", e))?;
         }
     }
 

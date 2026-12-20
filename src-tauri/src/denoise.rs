@@ -238,28 +238,6 @@ pub fn run_scunet_tiled_with_progress(
 
     emit_denoise_progress(app, model_id, "loading", 0, 0, 8.0, "");
 
-    let (mut session, mut backend) = crate::models::build_ort_session_with_dims(
-        &model_path,
-        &[
-            ("batch", 1),
-            ("height", TILE_SIZE as i64),
-            ("width", TILE_SIZE as i64),
-        ],
-        true,
-    )?;
-
-    let mut accum = vec![0.0f32; w * h * 3];
-    let mut weight = vec![0.0f32; w * h];
-
-    // Precompute 1D raised-cosine feather window for seamless tile blending
-    let mut win1d = vec![1.0f32; TILE_SIZE];
-    for i in 0..OVERLAP {
-        let t = (i as f32 + 0.5) / OVERLAP as f32;
-        let wv = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
-        win1d[i] = wv;
-        win1d[TILE_SIZE - 1 - i] = wv;
-    }
-
     // Collect tile origins up front so we know the exact tile count for logging
     let mut tiles: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut y0 = 0usize;
@@ -291,112 +269,136 @@ pub fn run_scunet_tiled_with_progress(
     }
 
     let total_tiles = tiles.len();
-    log_info(&format!(
-        "SCUNet start: model={} image={}x{} tiles={} backend={}",
-        model_id, w, h, total_tiles, backend
-    ));
-
     let mut input = Array4::<f32>::zeros((1, 3, TILE_SIZE, TILE_SIZE));
+    let mut accum = vec![0.0f32; w * h * 3];
+    let mut weight = vec![0.0f32; w * h];
 
-    for (tile_idx, &(tx, ty, tw, th)) in tiles.iter().enumerate() {
-        let start_pct = 12.0 + (tile_idx as f32 / total_tiles.max(1) as f32) * 84.0;
-        emit_denoise_progress(
-            app,
-            model_id,
-            "processing",
-            tile_idx + 1,
-            total_tiles,
-            start_pct,
-            backend,
-        );
-        set_last_op(&format!(
-            "SCUNet {} tile {}/{} ({})",
-            model_id,
-            tile_idx + 1,
-            total_tiles,
-            backend
+    // Precompute 1D raised-cosine feather window for seamless tile blending
+    let mut win1d = vec![1.0f32; TILE_SIZE];
+    for i in 0..OVERLAP {
+        let t = (i as f32 + 0.5) / OVERLAP as f32;
+        let wv = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
+        win1d[i] = wv;
+        win1d[TILE_SIZE - 1 - i] = wv;
+    }
+
+    let dim_overrides = [
+        ("batch", 1i64),
+        ("height", TILE_SIZE as i64),
+        ("width", TILE_SIZE as i64),
+    ];
+
+    let run_all_tiles = |session: &mut ort::session::Session,
+                         backend_name: &'static str,
+                         accum_buf: &mut [f32],
+                         weight_buf: &mut [f32],
+                         input_buf: &mut Array4<f32>|
+     -> Result<(), String> {
+        log_info(&format!(
+            "SCUNet start: model={} image={}x{} tiles={} backend={}",
+            model_id, w, h, total_tiles, backend_name
         ));
+        accum_buf.fill(0.0);
+        weight_buf.fill(0.0);
 
-        for py in 0..TILE_SIZE {
-            let sy = (ty + py.min(th.saturating_sub(1))).min(h.saturating_sub(1));
-            for px in 0..TILE_SIZE {
-                let sx = (tx + px.min(tw.saturating_sub(1))).min(w.saturating_sub(1));
-                let idx = (sy * w + sx) * 3;
-                input[[0, 0, py, px]] = src[idx];
-                input[[0, 1, py, px]] = src[idx + 1];
-                input[[0, 2, py, px]] = src[idx + 2];
+        for (tile_idx, &(tx, ty, tw, th)) in tiles.iter().enumerate() {
+            let start_pct = 12.0 + (tile_idx as f32 / total_tiles.max(1) as f32) * 84.0;
+            emit_denoise_progress(
+                app,
+                model_id,
+                "processing",
+                tile_idx + 1,
+                total_tiles,
+                start_pct,
+                backend_name,
+            );
+            set_last_op(&format!(
+                "SCUNet {} tile {}/{} ({})",
+                model_id,
+                tile_idx + 1,
+                total_tiles,
+                backend_name
+            ));
+
+            for py in 0..TILE_SIZE {
+                let sy = (ty + py.min(th.saturating_sub(1))).min(h.saturating_sub(1));
+                for px in 0..TILE_SIZE {
+                    let sx = (tx + px.min(tw.saturating_sub(1))).min(w.saturating_sub(1));
+                    let idx = (sy * w + sx) * 3;
+                    input_buf[[0, 0, py, px]] = src[idx];
+                    input_buf[[0, 1, py, px]] = src[idx + 1];
+                    input_buf[[0, 2, py, px]] = src[idx + 2];
+                }
             }
-        }
 
-        let run_result = {
-            let tensor = TensorRef::from_array_view(input.view())
-                .map_err(|e| format!("Tensor view error: {}", e))?;
-            session.run(ort::inputs![tensor]).map(|outputs| {
-                outputs[0]
-                    .try_extract_array::<f32>()
-                    .map(|v| v.to_owned())
-                    .map_err(|e| format!("Output extract failed: {}", e))
-            })
-        };
-
-        let out_arr = match run_result {
-            Ok(Ok(arr)) => arr,
-            Ok(Err(e)) => return Err(e),
-            Err(gpu_err) if backend != "CPU" && backend != "CPU (Fallback)" => {
-                log_warn(&format!(
-                    "SCUNet GPU tile {}/{} failed ({}); retrying on CPU fallback.",
-                    tile_idx + 1,
-                    total_tiles,
-                    gpu_err
-                ));
-                session = crate::models::build_ort_cpu_session(&model_path)?;
-                backend = "CPU (Fallback)";
-                set_last_op(&format!(
-                    "SCUNet {} tile {}/{} (CPU Fallback)",
-                    model_id,
-                    tile_idx + 1,
-                    total_tiles
-                ));
-                let tensor = TensorRef::from_array_view(input.view())
+            let out_arr = {
+                let tensor = TensorRef::from_array_view(input_buf.view())
                     .map_err(|e| format!("Tensor view error: {}", e))?;
                 let outputs = session
                     .run(ort::inputs![tensor])
-                    .map_err(|e| format!("SCUNet CPU fallback failed: {}", e))?;
+                    .map_err(|e| format!("SCUNet inference failed: {}", e))?;
                 outputs[0]
                     .try_extract_array::<f32>()
                     .map_err(|e| format!("Output extract failed: {}", e))?
                     .to_owned()
-            }
-            Err(e) => return Err(format!("SCUNet inference failed: {}", e)),
-        };
-
-        for py in 0..th {
-            let wy = if ty == 0 && py < OVERLAP {
-                1.0
-            } else if ty + th == h && py >= th.saturating_sub(OVERLAP) {
-                1.0
-            } else {
-                win1d[py.min(TILE_SIZE - 1)]
             };
-            for px in 0..tw {
-                let wx = if tx == 0 && px < OVERLAP {
+
+            for py in 0..th {
+                let wy = if ty == 0 && py < OVERLAP {
                     1.0
-                } else if tx + tw == w && px >= tw.saturating_sub(OVERLAP) {
+                } else if ty + th == h && py >= th.saturating_sub(OVERLAP) {
                     1.0
                 } else {
-                    win1d[px.min(TILE_SIZE - 1)]
+                    win1d[py.min(TILE_SIZE - 1)]
                 };
-                let ww = (wx * wy).max(1e-4);
-                let oy = ty + py;
-                let ox = tx + px;
-                let p_idx = oy * w + ox;
-                accum[p_idx * 3] += out_arr[[0, 0, py, px]].clamp(0.0, 1.0) * ww;
-                accum[p_idx * 3 + 1] += out_arr[[0, 1, py, px]].clamp(0.0, 1.0) * ww;
-                accum[p_idx * 3 + 2] += out_arr[[0, 2, py, px]].clamp(0.0, 1.0) * ww;
-                weight[p_idx] += ww;
+                for px in 0..tw {
+                    let wx = if tx == 0 && px < OVERLAP {
+                        1.0
+                    } else if tx + tw == w && px >= tw.saturating_sub(OVERLAP) {
+                        1.0
+                    } else {
+                        win1d[px.min(TILE_SIZE - 1)]
+                    };
+                    let ww = (wx * wy).max(1e-4);
+                    let oy = ty + py;
+                    let ox = tx + px;
+                    let p_idx = oy * w + ox;
+                    accum_buf[p_idx * 3] += out_arr[[0, 0, py, px]].clamp(0.0, 1.0) * ww;
+                    accum_buf[p_idx * 3 + 1] += out_arr[[0, 1, py, px]].clamp(0.0, 1.0) * ww;
+                    accum_buf[p_idx * 3 + 2] += out_arr[[0, 2, py, px]].clamp(0.0, 1.0) * ww;
+                    weight_buf[p_idx] += ww;
+                }
             }
         }
-    }
+        Ok(())
+    };
+
+    let backend: &'static str = match crate::models::with_cached_ort_session(
+        &model_path,
+        &dim_overrides,
+        true,
+        |session, b| {
+            run_all_tiles(session, b, &mut accum, &mut weight, &mut input)?;
+            Ok(b)
+        },
+    ) {
+        Ok((b, _)) => b,
+        Err(gpu_err) => {
+            log_warn(&format!(
+                "SCUNet cached session failed ({}); retrying on CPU fallback.",
+                gpu_err
+            ));
+            let mut cpu_sess = crate::models::build_ort_cpu_session(&model_path)?;
+            run_all_tiles(
+                &mut cpu_sess,
+                "CPU (Fallback)",
+                &mut accum,
+                &mut weight,
+                &mut input,
+            )?;
+            "CPU (Fallback)"
+        }
+    };
 
     for i in 0..(w * h) {
         let inv = if weight[i] > 0.0 { 1.0 / weight[i] } else { 1.0 };
