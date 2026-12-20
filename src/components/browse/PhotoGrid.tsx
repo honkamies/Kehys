@@ -32,6 +32,8 @@ export const PhotoGrid: React.FC = () => {
     selectPhoto,
     openInDevelop,
     createVirtualCopyForActive,
+    liveThumbs,
+    thumbVersions,
     setThumbSize,
     setFilter,
   } = useAppStore();
@@ -230,9 +232,15 @@ export const PhotoGrid: React.FC = () => {
         >
           {filtered.map((item) => {
             const isSel = selectedPaths.includes(item.path);
-            const thumbSrc = item.thumbReady
-              ? buildMediaUrl('thumb', { path: item.path, size: 420 })
-              : null;
+            const thumbSrc =
+              liveThumbs[item.path] ||
+              (item.thumbReady
+                ? buildMediaUrl('thumb', {
+                    path: item.path,
+                    size: 420,
+                    v: thumbVersions[item.path] || 0,
+                  })
+                : null);
             return (
               <div
                 key={item.path}

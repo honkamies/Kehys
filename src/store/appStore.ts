@@ -128,6 +128,8 @@ interface AppState {
   exportModalOpen: boolean;
   statusMessage: string;
   maskRefreshNonce: number;
+  liveThumbs: Record<string, string>;
+  thumbVersions: Record<string, number>;
 
   // Actions
   initApp: () => Promise<void>;
@@ -179,6 +181,8 @@ interface AppState {
   setSplitPos: (p: number) => void;
   setZoom: (z: number) => void;
   setHistogram: (h: HistogramData) => void;
+  setLiveThumb: (path: string, dataUrl: string) => void;
+  bumpThumbVersions: (paths: string[], clearLive?: boolean) => void;
 
   setThumbSize: (sz: number) => void;
   setFilter: (
@@ -200,14 +204,20 @@ let activeThumbJobId = 0;
 function scheduleSidecarSave(
   path: string,
   recipe: EditRecipe,
-  set: (partial: Partial<AppState>) => void
+  set: (partial: Partial<AppState> | ((s: AppState) => Partial<AppState>)) => void
 ) {
   if (saveTimer) clearTimeout(saveTimer);
   set({ savingSidecar: true });
   saveTimer = setTimeout(async () => {
     try {
       await saveRecipe(path, recipe);
-      set({ savingSidecar: false });
+      set((s) => ({
+        savingSidecar: false,
+        thumbVersions: {
+          ...s.thumbVersions,
+          [path]: (s.thumbVersions[path] || 0) + 1,
+        },
+      }));
     } catch (err) {
       set({ savingSidecar: false, statusMessage: `Sidecar save failed: ${String(err)}` });
     }
@@ -282,6 +292,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   exportModalOpen: false,
   statusMessage: 'Ready — No catalog required. Browse any folder directly.',
   maskRefreshNonce: 0,
+  liveThumbs: {},
+  thumbVersions: {},
 
   initApp: async () => {
     if (!thumbListenerBound) {
@@ -412,6 +424,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         scanning: false,
         selectedPaths: keepActive ? [keepActive] : [],
         activePath: keepActive,
+        liveThumbs: {},
         folderCounts: { ...s.folderCounts, [path]: items.length },
         thumbProgress:
           missing.length > 0
@@ -781,12 +794,22 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
       }
     }
-    set((s) => ({
-      mediaItems: s.mediaItems.map((m) =>
-        targets.includes(m.path) ? { ...m, hasSidecar: true } : m
-      ),
-      statusMessage: `Applied preset "${label}" to ${targets.length} photo(s).`,
-    }));
+    set((s) => {
+      const nextVers = { ...s.thumbVersions };
+      const nextLive = { ...s.liveThumbs };
+      for (const p of targets) {
+        nextVers[p] = (nextVers[p] || 0) + 1;
+        delete nextLive[p];
+      }
+      return {
+        mediaItems: s.mediaItems.map((m) =>
+          targets.includes(m.path) ? { ...m, hasSidecar: true } : m
+        ),
+        thumbVersions: nextVers,
+        liveThumbs: nextLive,
+        statusMessage: `Applied preset "${label}" to ${targets.length} photo(s).`,
+      };
+    });
   },
 
   updateRecipe: (updater, pushHistory = false) => {
@@ -856,18 +879,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!activePath) return;
     const prev = structuredClone(recipe);
     const fresh = await resetRecipe(activePath);
-    set((s) => ({
-      recipe: fresh,
-      history: [...s.history.slice(-49), prev],
-      future: [],
-      activeMaskId: null,
-      mediaItems: s.mediaItems.map((m) =>
-        m.path === activePath
-          ? { ...m, hasSidecar: false, rating: 0, flag: 'none', colorLabel: 'none' }
-          : m
-      ),
-      statusMessage: 'Reset all edits and removed sidecar.',
-    }));
+    set((s) => {
+      const nextLive = { ...s.liveThumbs };
+      delete nextLive[activePath];
+      return {
+        recipe: fresh,
+        history: [...s.history.slice(-49), prev],
+        future: [],
+        activeMaskId: null,
+        liveThumbs: nextLive,
+        thumbVersions: {
+          ...s.thumbVersions,
+          [activePath]: (s.thumbVersions[activePath] || 0) + 1,
+        },
+        mediaItems: s.mediaItems.map((m) =>
+          m.path === activePath
+            ? { ...m, hasSidecar: m.isVirtualCopy, rating: 0, flag: 'none', colorLabel: 'none' }
+            : m
+        ),
+        statusMessage: 'Reset all edits.',
+      };
+    });
   },
 
   copySettings: () => {
@@ -898,12 +930,22 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
       }
     }
-    set((s) => ({
-      mediaItems: s.mediaItems.map((m) =>
-        selectedPaths.includes(m.path) ? { ...m, hasSidecar: true } : m
-      ),
-      statusMessage: `Pasted Develop settings to ${selectedPaths.length} photo(s).`,
-    }));
+    set((s) => {
+      const nextVers = { ...s.thumbVersions };
+      const nextLive = { ...s.liveThumbs };
+      for (const p of selectedPaths) {
+        nextVers[p] = (nextVers[p] || 0) + 1;
+        delete nextLive[p];
+      }
+      return {
+        mediaItems: s.mediaItems.map((m) =>
+          selectedPaths.includes(m.path) ? { ...m, hasSidecar: true } : m
+        ),
+        thumbVersions: nextVers,
+        liveThumbs: nextLive,
+        statusMessage: `Pasted Develop settings to ${selectedPaths.length} photo(s).`,
+      };
+    });
   },
 
   setRatingForSelected: async (rating) => {
@@ -999,6 +1041,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSplitPos: (p) => set({ splitPos: Math.min(0.98, Math.max(0.02, p)) }),
   setZoom: (z) => set({ zoom: z }),
   setHistogram: (h) => set({ histogram: h }),
+  setLiveThumb: (path, dataUrl) =>
+    set((s) => ({
+      liveThumbs: { ...s.liveThumbs, [path]: dataUrl },
+    })),
+  bumpThumbVersions: (paths, clearLive = false) =>
+    set((s) => {
+      const nextVers = { ...s.thumbVersions };
+      const nextLive = clearLive ? { ...s.liveThumbs } : s.liveThumbs;
+      for (const p of paths) {
+        nextVers[p] = (nextVers[p] || 0) + 1;
+        if (clearLive) delete nextLive[p];
+      }
+      return { thumbVersions: nextVers, liveThumbs: nextLive };
+    }),
 
   setThumbSize: (thumbSize) => set({ thumbSize }),
   setFilter: (patch) => set(patch),

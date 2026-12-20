@@ -429,23 +429,97 @@ pub fn ensure_thumbnail_and_exif(
     Ok((exif, dims))
 }
 
-/// Returns JPEG bytes for a Browse thumbnail (serves directly from disk cache when built by batched worker).
-pub fn get_thumbnail_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> {
-    let (real_path, _) = crate::sidecar::split_virtual_path(path);
-    let path = real_path.as_path();
+fn edited_thumb_cache_path(photo_path: &Path, max_dim: u32) -> Option<PathBuf> {
+    let sp = crate::sidecar::sidecar_path_for(photo_path);
+    let meta = fs::metadata(&sp).ok()?;
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut hasher = Sha256::new();
+    hasher.update(photo_path.to_string_lossy().as_bytes());
+    hasher.update(meta.len().to_le_bytes());
+    hasher.update(mtime_ns.to_le_bytes());
+    hasher.update(max_dim.to_le_bytes());
+    let key = hex::encode(&hasher.finalize()[..16]);
+    Some(cache_root_dir().join("edited_thumbs").join(format!("{}.jpg", key)))
+}
+
+/// Persists a WebGL2-rendered edited thumbnail JPEG into the sidecar-keyed disk cache
+/// so reopening the folder later serves the exact edited thumbnail instantly.
+pub fn save_edited_thumb_jpeg(photo_path: &Path, max_dim: u32, jpeg_bytes: &[u8]) -> Result<(), String> {
     let clamped = max_dim.clamp(128, 1024);
-    let key = file_cache_key(path, &format!("thumb_{}", clamped));
+    let Some(cache_path) = edited_thumb_cache_path(photo_path, clamped) else {
+        return Ok(());
+    };
+    if let Some(parent) = cache_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = cache_path.with_extension("tmp.jpg");
+    fs::write(&tmp, jpeg_bytes).map_err(|e| format!("Failed writing edited thumb temp: {}", e))?;
+    let _ = fs::rename(&tmp, &cache_path).or_else(|_| {
+        fs::copy(&tmp, &cache_path).map(|_| ())?;
+        let _ = fs::remove_file(&tmp);
+        Ok::<(), std::io::Error>(())
+    });
+    Ok(())
+}
+
+/// Returns JPEG bytes for a Browse/Filmstrip thumbnail.
+/// If the photo (or Virtual Copy) has visual edits in its `.kehys.json` sidecar,
+/// serves or renders the edited thumbnail automatically (~10ms on 420px, cached by sidecar mtime).
+pub fn get_thumbnail_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> {
+    let clamped = max_dim.clamp(128, 1024);
+    let (real_path, _) = crate::sidecar::split_virtual_path(path);
+
+    // Ensure base unedited thumbnail exists on disk first
+    let key = file_cache_key(&real_path, &format!("thumb_{}", clamped));
     let thumb_dir = cache_root_dir().join("thumbs");
     let thumb_path = thumb_dir.join(format!("{}.jpg", key));
 
-    if thumb_path.is_file() {
-        if let Ok(bytes) = fs::read(&thumb_path) {
-            return Ok(bytes);
+    let base_bytes = if thumb_path.is_file() {
+        fs::read(&thumb_path).map_err(|e| format!("Thumbnail read failed: {}", e))?
+    } else {
+        let _ = ensure_thumbnail_and_exif(&real_path, clamped)?;
+        fs::read(&thumb_path).map_err(|e| format!("Thumbnail read failed: {}", e))?
+    };
+
+    // If this photo (or Virtual Copy) has visual edits, serve/render the edited thumbnail
+    if crate::sidecar::has_sidecar(path) {
+        let recipe = crate::sidecar::load_recipe(path);
+        if crate::pipeline::recipe_has_visual_edits(&recipe) {
+            if let Some(ed_path) = edited_thumb_cache_path(path, clamped) {
+                if ed_path.is_file() {
+                    if let Ok(bytes) = fs::read(&ed_path) {
+                        return Ok(bytes);
+                    }
+                }
+
+                if let Ok(base_img) = image::load_from_memory(&base_bytes) {
+                    if let Ok((ew, eh, rgb)) =
+                        crate::pipeline::render_recipe_on_image(path, &base_img, &recipe, false)
+                    {
+                        let rgb8 = rgb_f32_to_rgb8(ew, eh, &rgb);
+                        let mut buf = Cursor::new(Vec::new());
+                        let mut enc =
+                            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 88);
+                        if enc.encode_image(&rgb8).is_ok() {
+                            let ed_bytes = buf.into_inner();
+                            if let Some(parent) = ed_path.parent() {
+                                let _ = fs::create_dir_all(parent);
+                            }
+                            let _ = fs::write(&ed_path, &ed_bytes);
+                            return Ok(ed_bytes);
+                        }
+                    }
+                }
+            }
         }
     }
 
-    let _ = ensure_thumbnail_and_exif(path, clamped)?;
-    fs::read(&thumb_path).map_err(|e| format!("Thumbnail read failed: {}", e))
+    Ok(base_bytes)
 }
 
 /// Returns high-quality JPEG (quality 96) up to `max_dim` (default 2048px) for the Develop WebGL2 viewport.
@@ -548,4 +622,67 @@ pub fn encode_png_bytes(img: &DynamicImage) -> Result<Vec<u8>, String> {
     img.write_to(&mut cursor, ImageFormat::Png)
         .map_err(|e| e.to_string())?;
     Ok(cursor.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recipe::EditRecipe;
+    use crate::sidecar::{create_virtual_copy, save_recipe};
+    use image::Rgb;
+
+    #[test]
+    fn test_edited_and_virtual_copy_thumbnails_reflect_edits() {
+        let tmp = std::env::temp_dir().join(format!("kehys_ethumb_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        // Bright red test image
+        let photo = tmp.join("red_shot.png");
+        let img = RgbImage::from_pixel(160, 120, Rgb([230, 30, 30]));
+        img.save(&photo).unwrap();
+
+        // Unedited master thumbnail should stay red (R >> G)
+        let orig_bytes = get_thumbnail_jpeg(&photo, 200).unwrap();
+        let orig_rgb = image::load_from_memory(&orig_bytes).unwrap().to_rgb8();
+        let p0 = orig_rgb.get_pixel(80, 60);
+        assert!(p0[0] > 180 && p0[1] < 80, "Master thumb should be red: {:?}", p0);
+
+        // Create a B&W Virtual Copy -> its thumbnail must render monochrome while master stays red!
+        let (vpath, _, _, mut vc_rec) = create_virtual_copy(&photo, Some("B&W")).unwrap();
+        vc_rec.bw_enabled = true;
+        save_recipe(Path::new(&vpath), &vc_rec).unwrap();
+
+        let vc_bytes = get_thumbnail_jpeg(Path::new(&vpath), 200).unwrap();
+        let vc_rgb = image::load_from_memory(&vc_bytes).unwrap().to_rgb8();
+        let pvc = vc_rgb.get_pixel(80, 60);
+        assert!(
+            (pvc[0] as i32 - pvc[1] as i32).abs() <= 4 && (pvc[1] as i32 - pvc[2] as i32).abs() <= 4,
+            "B&W Virtual Copy thumb should be monochrome: {:?}",
+            pvc
+        );
+
+        // Verify master is still red
+        let master_again = get_thumbnail_jpeg(&photo, 200).unwrap();
+        let master_rgb = image::load_from_memory(&master_again).unwrap().to_rgb8();
+        assert!(master_rgb.get_pixel(80, 60)[0] > 180);
+
+        // Also test crop edit on master changes thumbnail dimensions
+        let mut cropped = EditRecipe::default();
+        cropped.crop.x = 0.0;
+        cropped.crop.y = 0.0;
+        cropped.crop.w = 0.5;
+        cropped.crop.h = 1.0;
+        save_recipe(&photo, &cropped).unwrap();
+        let cropped_bytes = get_thumbnail_jpeg(&photo, 200).unwrap();
+        let cropped_img = image::load_from_memory(&cropped_bytes).unwrap();
+        assert!(
+            cropped_img.width() < cropped_img.height(),
+            "Cropped 50% width thumb should be portrait ({}x{})",
+            cropped_img.width(),
+            cropped_img.height()
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

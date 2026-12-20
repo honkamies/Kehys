@@ -19,7 +19,7 @@ import {
   Trash2,
   ZoomIn,
 } from 'lucide-react';
-import { buildMediaUrl, generateAiMask } from '../../api/tauri';
+import { buildMediaUrl, generateAiMask, saveEditedThumb } from '../../api/tauri';
 import { DevelopEngine } from '../../gl/DevelopEngine';
 import { useAppStore } from '../../store/appStore';
 import { createDefaultRecipe } from '../../types/edit';
@@ -41,6 +41,10 @@ export const DevelopViewport: React.FC = () => {
   const stageRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<DevelopEngine | null>(null);
   const lastHistTime = useRef(0);
+  const lastThumbCaptureRef = useRef(0);
+  const liveThumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const persistThumbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const trailingThumbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     activePath,
@@ -75,6 +79,9 @@ export const DevelopViewport: React.FC = () => {
     hoverPresetPreview,
     presetsSidebarOpen,
     developSidebarOpen,
+    liveThumbs,
+    thumbVersions,
+    setLiveThumb,
     setStatusMessage,
   } = useAppStore();
 
@@ -311,10 +318,104 @@ export const DevelopViewport: React.FC = () => {
       }
     }
 
+    // Live Edited Thumbnail Capture: updates Develop filmstrip + Browse grid in real time (~0.3ms)
+    if (
+      activePath &&
+      srcCanvas &&
+      srcCanvas.width > 0 &&
+      srcCanvas.height > 0 &&
+      !hoverPresetPreview &&
+      !loadingImg &&
+      beforeAfterMode === 'off' &&
+      !showMaskOverlay &&
+      !showClipping &&
+      activeTool !== 'crop'
+    ) {
+      const capturePath = activePath;
+      const captureLiveThumb = (persistDisk: boolean) => {
+        const c = canvasRef.current;
+        if (!c || c.width <= 0 || c.height <= 0) return;
+        const maxSide = 360;
+        const scale = Math.min(1, maxSide / Math.max(c.width, c.height));
+        const tw = Math.max(1, Math.round(c.width * scale));
+        const th = Math.max(1, Math.round(c.height * scale));
+        if (!liveThumbCanvasRef.current) {
+          liveThumbCanvasRef.current = document.createElement('canvas');
+        }
+        const tc = liveThumbCanvasRef.current;
+        if (tc.width !== tw || tc.height !== th) {
+          tc.width = tw;
+          tc.height = th;
+        }
+        const tctx = tc.getContext('2d');
+        if (!tctx) return;
+        tctx.drawImage(c, 0, 0, tw, th);
+        const dataUrl = tc.toDataURL('image/jpeg', 0.85);
+        setLiveThumb(capturePath, dataUrl);
+        if (persistDisk) {
+          saveEditedThumb(capturePath, dataUrl, 420).catch(() => {});
+        }
+      };
+
+      const elapsed = now - lastThumbCaptureRef.current;
+      if (elapsed >= 110) {
+        lastThumbCaptureRef.current = now;
+        captureLiveThumb(false);
+      }
+
+      const canCaptureClean = () => {
+        const st = useAppStore.getState();
+        return (
+          st.activePath === capturePath &&
+          !st.hoverPresetPreview &&
+          st.beforeAfterMode === 'off' &&
+          !st.showMaskOverlay &&
+          !st.showClipping &&
+          st.activeTool !== 'crop'
+        );
+      };
+
+      if (trailingThumbTimerRef.current) clearTimeout(trailingThumbTimerRef.current);
+      trailingThumbTimerRef.current = setTimeout(() => {
+        const eng = engineRef.current;
+        if (eng && canCaptureClean()) {
+          eng.render(useAppStore.getState().recipe, {
+            activeMaskId: null,
+            showMaskOverlay: false,
+            showClipping: false,
+            beforeAfterMode: 'off',
+            splitPos: 0.5,
+            bypassCrop: false,
+            computeHistogram: false,
+          });
+          captureLiveThumb(false);
+        }
+      }, 150);
+
+      if (persistThumbTimerRef.current) clearTimeout(persistThumbTimerRef.current);
+      persistThumbTimerRef.current = setTimeout(() => {
+        const eng = engineRef.current;
+        if (eng && canCaptureClean()) {
+          eng.render(useAppStore.getState().recipe, {
+            activeMaskId: null,
+            showMaskOverlay: false,
+            showClipping: false,
+            beforeAfterMode: 'off',
+            splitPos: 0.5,
+            bypassCrop: false,
+            computeHistogram: false,
+          });
+          captureLiveThumb(true);
+        }
+      }, 520);
+    }
+
     requestAnimationFrame(syncCanvasBox);
   }, [
+    activePath,
     recipe,
     hoverPresetPreview,
+    loadingImg,
     presetsSidebarOpen,
     developSidebarOpen,
     imgVersion,
@@ -325,6 +426,7 @@ export const DevelopViewport: React.FC = () => {
     splitPos,
     activeTool,
     setHistogram,
+    setLiveThumb,
   ]);
 
   const getNormCanvasCoords = (e: React.PointerEvent): { x: number; y: number } | null => {
@@ -1615,7 +1717,14 @@ export const DevelopViewport: React.FC = () => {
               title={m.isVirtualCopy ? `${m.name} (Virtual Copy: ${m.copyName || 'Copy'})` : m.name}
             >
               <img
-                src={buildMediaUrl('thumb', { path: m.path, size: 420 })}
+                src={
+                  liveThumbs[m.path] ||
+                  buildMediaUrl('thumb', {
+                    path: m.path,
+                    size: 420,
+                    v: thumbVersions[m.path] || 0,
+                  })
+                }
                 alt={m.name}
                 loading="lazy"
                 decoding="async"

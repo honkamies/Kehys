@@ -6,9 +6,13 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.5` Zero-Overhead Virtual Copies!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.6` Live Edited Thumbnails!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.5` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.6` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.6`:**
+  - **Live Edited Thumbnails in Develop Filmstrip & Browse Grid (`DevelopViewport.tsx`, `PhotoGrid.tsx`, `media.rs`, `pipeline.rs`):**
+    - While dragging any slider, applying a preset, cropping, or editing a Virtual Copy in Develop, a zero-lag WebGL2 snapshot (`~0.3ms`, throttled + trailing-edge captured) updates the Develop filmstrip & Browse card thumbnails **live in real time** and caches the JPEG to disk (`%LOCALAPPDATA%/KehysRAW/cache/edited_thumbs/`).
+    - On folder reopen, Browse batch preset apply, or paste-settings, Rust's `get_thumbnail_jpeg` detects visual sidecar edits (`recipe_has_visual_edits`) and renders/caches edited 420px thumbnails automatically (~10ms each, skipping raw-only rating/flag sidecars so unedited folders stay 100% instant).
 - **Completed in `v0.2.5`:**
   - **Catalog-Free Zero-Duplication Virtual Copies (`sidecar.rs`, `fs_browser.rs`, `media.rs`, `denoise.rs`, `export.rs`):** Create unlimited independent versions of any RAW/JPEG photo stored as tiny `<photo>.vc_<N>.kehys.json` sidecar files (~2 KB each, 0 bytes of duplicated image data!). Each Virtual Copy has its own edits, crop, masks, rating, flag, color label, and custom copy name (e.g. `Copy 1`, `B&W Print`), shares the underlying file's preview & AI denoise cache, exports with automatic copy-name suffixing, and can be safely deleted without touching the master photo.
   - **Virtual Copy UI & Shortcuts (`PhotoGrid.tsx`, `BrowseInspector.tsx`, `DevelopViewport.tsx`, `App.tsx`):** Create via `Ctrl+'` or `Ctrl+Shift+D`, hover button on any Browse card, Browse Inspector, or Develop under-image toolbar; Lightroom-style upturned page corner + amber `VC` badge in Browse grid and Develop filmstrip; inline Rename & safe Delete Copy controls.

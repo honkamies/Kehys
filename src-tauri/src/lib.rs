@@ -19,7 +19,9 @@ use crate::fs_browser::{
     scan_folder_media, ExifSummary, FolderNode, MediaItem,
 };
 use crate::logger::{init_logging, log_error, log_file_path, logs_dir, read_recent_logs};
-use crate::media::{get_develop_preview_jpeg, get_thumbnail_jpeg, read_exif_summary};
+use crate::media::{
+    get_develop_preview_jpeg, get_thumbnail_jpeg, read_exif_summary, save_edited_thumb_jpeg,
+};
 use crate::models::{
     cancel_model_download, check_model_updates, delete_model, download_model, get_ai_backend,
     model_registry, models_root_dir, set_ai_backend, AiModelInfo,
@@ -104,6 +106,18 @@ async fn cmd_read_photo_exif(path: String) -> Result<ExifAndDims, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_save_edited_thumb(path: String, max_dim: Option<u32>, jpeg_base64: String) -> Result<(), String> {
+    use base64::Engine as _;
+    let raw = jpeg_base64
+        .strip_prefix("data:image/jpeg;base64,")
+        .unwrap_or(&jpeg_base64);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw)
+        .map_err(|e| format!("Invalid thumb base64: {}", e))?;
+    save_edited_thumb_jpeg(Path::new(&path), max_dim.unwrap_or(420), &bytes)
 }
 
 #[tauri::command]
@@ -429,7 +443,7 @@ pub fn run() {
                                 .status(StatusCode::OK)
                                 .header("Content-Type", "image/jpeg")
                                 .header("Access-Control-Allow-Origin", "*")
-                                .header("Cache-Control", "max-age=3600")
+                                .header("Cache-Control", "no-cache")
                                 .body(bytes)
                                 .unwrap(),
                             Err(err) => Response::builder()
@@ -525,6 +539,7 @@ pub fn run() {
             cmd_start_folder_thumbs,
             cmd_cancel_folder_thumbs,
             cmd_read_photo_exif,
+            cmd_save_edited_thumb,
             cmd_load_recipe,
             cmd_save_recipe,
             cmd_reset_recipe,

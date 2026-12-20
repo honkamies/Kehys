@@ -576,15 +576,103 @@ fn apply_local_pixel(r: f32, g: f32, b: f32, adj: &LocalAdjustments, alpha: f32)
     )
 }
 
+/// Returns true if the EditRecipe contains any visual adjustment (tone, color, curve, HSL,
+/// grading, effects, crop/rotate, or enabled masks) — false if only rating/flag/label changed.
+pub fn recipe_has_visual_edits(r: &EditRecipe) -> bool {
+    let f = |v: f32| v.abs() > 0.01;
+    if f(r.temperature)
+        || f(r.tint)
+        || f(r.exposure)
+        || f(r.contrast)
+        || f(r.highlights)
+        || f(r.shadows)
+        || f(r.whites)
+        || f(r.blacks)
+        || f(r.brilliance)
+        || f(r.texture)
+        || f(r.clarity)
+        || f(r.dehaze)
+        || f(r.vibrance)
+        || f(r.saturation)
+        || r.sharpen_amount > 0.5
+        || r.denoise_luma > 0.5
+        || r.denoise_color > 0.5
+        || r.bw_enabled
+        || f(r.dynamic_contrast)
+        || r.glow_amount > 0.5
+        || f(r.vignette_amount)
+        || r.grain_amount > 0.5
+        || f(r.grading_shadows.sat)
+        || f(r.grading_shadows.lum)
+        || f(r.grading_midtones.sat)
+        || f(r.grading_midtones.lum)
+        || f(r.grading_highlights.sat)
+        || f(r.grading_highlights.lum)
+        || f(r.crop.x)
+        || f(r.crop.y)
+        || (r.crop.w - 1.0).abs() > 0.002
+        || (r.crop.h - 1.0).abs() > 0.002
+        || f(r.crop.straighten)
+        || (r.crop.rotate90 % 360) != 0
+        || r.crop.flip_h
+        || r.crop.flip_v
+        || f(r.crop.perspective_v)
+        || f(r.crop.perspective_h)
+    {
+        return true;
+    }
+
+    if r.hsl
+        .values()
+        .any(|c| f(c.h) || f(c.s) || f(c.l))
+    {
+        return true;
+    }
+
+    let is_id_curve = |pts: &[[f32; 2]]| {
+        pts.len() == 2
+            && pts[0][0].abs() < 0.005
+            && pts[0][1].abs() < 0.005
+            && (pts[1][0] - 1.0).abs() < 0.005
+            && (pts[1][1] - 1.0).abs() < 0.005
+    };
+    if !is_id_curve(&r.curves.rgb)
+        || !is_id_curve(&r.curves.red)
+        || !is_id_curve(&r.curves.green)
+        || !is_id_curve(&r.curves.blue)
+    {
+        return true;
+    }
+
+    if r.masks
+        .iter()
+        .any(|m| m.enabled && !m.components.is_empty() && m.opacity > 0.1)
+    {
+        return true;
+    }
+
+    false
+}
+
 /// Render a photo at full native resolution through the complete non-destructive EditRecipe.
 pub fn render_full_pipeline(photo_path: &Path, recipe: &EditRecipe) -> Result<(u32, u32, Vec<f32>), String> {
     let img = decode_image_full(photo_path)?;
-    let (w0, h0, mut rgb) = dynamic_to_rgb_f32(&img);
+    render_recipe_on_image(photo_path, &img, recipe, true)
+}
+
+/// Render any `DynamicImage` (full-res or thumbnail) through an `EditRecipe`.
+pub fn render_recipe_on_image(
+    photo_path: &Path,
+    img: &image::DynamicImage,
+    recipe: &EditRecipe,
+    allow_ai_denoise: bool,
+) -> Result<(u32, u32, Vec<f32>), String> {
+    let (w0, h0, mut rgb) = dynamic_to_rgb_f32(img);
     let mut w = w0 as usize;
     let mut h = h0 as usize;
 
-    // 1. AI Denoise (SCUNet ONNX) if enabled
-    if recipe.ai_denoise_enabled && recipe.ai_denoise_strength > 0.5 {
+    // 1. AI Denoise (SCUNet ONNX) if enabled and allowed (skipped for small browse thumbnails)
+    if allow_ai_denoise && recipe.ai_denoise_enabled && recipe.ai_denoise_strength > 0.5 {
         let strength = (recipe.ai_denoise_strength / 100.0).clamp(0.0, 1.0);
         let denoised = if is_model_installed(&recipe.ai_denoise_model) {
             run_scunet_tiled(w, h, &rgb, &recipe.ai_denoise_model)?
@@ -596,8 +684,8 @@ pub fn render_full_pipeline(photo_path: &Path, recipe: &EditRecipe) -> Result<(u
         }
     }
 
-    // 2. Classical Luminance & Color Denoise
-    if recipe.denoise_luma > 0.5 || recipe.denoise_color > 0.5 {
+    // 2. Classical Luminance & Color Denoise (skipped on tiny thumbnails for speed)
+    if allow_ai_denoise && (recipe.denoise_luma > 0.5 || recipe.denoise_color > 0.5) {
         rgb = classical_denoise_rgb(
             w,
             h,

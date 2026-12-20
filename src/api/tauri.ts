@@ -288,6 +288,15 @@ export async function saveRecipe(path: string, recipe: EditRecipe): Promise<void
   return invoke<void>('cmd_save_recipe', { path, recipe });
 }
 
+export async function saveEditedThumb(
+  path: string,
+  jpegBase64: string,
+  maxDim = 420
+): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_save_edited_thumb', { path, maxDim, jpegBase64 });
+}
+
 export async function resetRecipe(path: string): Promise<EditRecipe> {
   if (isDemoMode()) return createDefaultRecipe();
   return invoke<EditRecipe>('cmd_reset_recipe', { path });
