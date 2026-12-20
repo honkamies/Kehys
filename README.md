@@ -26,9 +26,11 @@ Grab the latest pre-built installer from **[GitHub Releases](https://github.com/
 Modern RAW editors shouldn't force you into a fragile gigabyte catalog database, sluggish single-threaded previews, or monthly cloud subscriptions just to denoise a high-ISO shot. **Kehys RAW** is engineered from the ground up for photographers who want **instant folder access, real multi-core Rust speed, and full creative control**:
 
 - **No Catalog. Ever.** Browse your real OS folder hierarchy and drives directly. Every edit, rating, flag, color label, and mask layer lives in a lightweight human-readable `.kehys.json` sidecar right beside your photo. Move, rename, or back up folders in Explorer/Finder and your edits always follow.
+- **Zero-Space Virtual Copies (Without a Catalog!):** Create unlimited independent versions of any RAW or JPEG photo (e.g. *Color Master*, *B&W Print*, *16:9 Social*) using `Ctrl+Shift+D` or `Ctrl+'`. Each Virtual Copy is just a ~2 KB `.vc_<N>.kehys.json` sidecar sharing the exact same original photo on disk—**0 bytes duplicated**, independent edits/crops/masks/ratings, live edited thumbnails, and automatic copy-name suffixing on export.
 - **★ Per-Slider Develop Favorites (A First-of-Its-Kind Darkroom Workflow):** Tired of scrolling through 7 collapsible panels to tweak *Exposure*, *Clarity*, *AI Denoise*, *Sharpening*, and *Vignette* on every photo? Hover **any individual slider or toggle** across Develop and click **★** to pin it into your personal **★ Favorites** panel at the very top—complete with ↑/↓ custom ordering.
-- **All-Core Batched RAW Preview Engine:** Saturates all logical CPU cores (tested on 32-thread workstations via `rayon`) and extracts embedded camera JPEG previews + EXIF from only the first 3.5 MB header (~1–3 ms per RAW) without reading full 50 MB RAWs or diving into subfolders.
-- **100% Free, Local, Account-Free AI Denoise & AI Masking:** Powered natively by Rust `ort` (ONNX Runtime) with **DirectML** (Windows DX12 GPU) and **CoreML** (macOS Apple Silicon / Neural Engine) acceleration—downloading open-source Hugging Face weights directly with built-in ETag update checks and zero accounts required.
+- **Dedicated Left Presets Sidebar with Folders & Instant Hover Preview:** Organize custom presets into collapsible folders with drag-and-drop, and hover any preset for zero-lag (< 1 ms) live WebGL2 preview on both the main canvas and a Navigator mini-preview window.
+- **All-Core Batched RAW Preview Engine & Live Edited Thumbnails:** Saturates all logical CPU cores (tested on 32-thread workstations via `rayon`), extracts embedded camera JPEG previews + EXIF from only the first 3.5 MB header (~1–3 ms per RAW), and updates Browse grid & Develop filmstrip thumbnails **live** as you edit.
+- **100% Free, Local, Account-Free AI Denoise & AI Masking:** Powered natively by Rust `ort` (ONNX Runtime) with **DirectML** (Windows DX12 GPU), **CoreML** (macOS Apple Silicon / Neural Engine), and **CPU Safe Mode**—downloading open-source Hugging Face weights directly with built-in ETag update checks, diagnostic logs, and zero accounts required.
 - **60 FPS WebGL2 Darkroom + 32-Bit Float Rust Export Parity:** Interactive GPU fragment shaders drive live editing, RGB histogram, and multi-layer masking at 60 FPS, while a parallel Rust `f32` pipeline renders full-sensor-resolution exports up to 16-bit archival TIFF.
 
 ---
@@ -50,12 +52,15 @@ One-click downloads from public Hugging Face repositories with live MB/s progres
 ### 1. Browse & Culling (Direct Filesystem)
 - **Zero-Catalog Folder Tree:** Quick Access, real OS drive volume labels (`Photos SSD (D:)`, `Backup NAS (E:)`, macOS volumes), **Favorites** pinning, and asynchronous non-recursive photo counts per folder.
 - **Strict Active-Folder Loading:** Never dives into subfolders or stalls on massive nested trees; switching folders immediately cancels any in-flight preview batch.
+- **Zero-Duplication Virtual Copies:** Create, rename, and safely delete unlimited Virtual Copies (`Ctrl+Shift+D` / `Ctrl+'`) right alongside the master photo with Lightroom-style folded-corner `VC` badges—storing only tiny `.vc_<N>.kehys.json` sidecars while keeping the original file untouched.
+- **Live Edited Thumbnails:** Browse grid cards and the Develop filmstrip reflect your real-time edits, crops, B&W conversions, batch presets, and Virtual Copies automatically.
 - **Fast Culling & Filtering:** Filter by filename/camera, minimum star rating (`1`–`5`), Pick/Reject flags (`P`/`X`/`U`), color labels (`6`–`9`), RAW-only toggle, sort order, and thumbnail size.
 - **Batch Copy/Paste Settings:** Copy Develop settings (`Ctrl+Shift+C`) and paste across any multi-selected set of photos (`Ctrl+Shift+V`).
 
 ### 2. Develop Darkroom (60 FPS WebGL2)
+- **Dedicated Left Presets Sidebar & Folders:** Always visible alongside Develop & Masks (collapsible via edge nudge handles or `F7` / `F8` / `Tab`), featuring custom preset folders with drag-and-drop, selective `.kehys-preset.json` saving/import/export, and **instant WebGL2 hover preview** on both the Navigator mini-preview and main canvas.
 - **★ Per-Slider Favorites:** Pin & reorder any individual control from Basic, Presence, Detail/AI Denoise, Effects, or Crop into your custom top panel.
-- **Under-Image Crop & Horizon Shortcut Bar:** Interactive on-canvas Crop Box (`R`) with aspect presets (`Free`, `Orig`, `3:2`, `4:5`, `16:9`, `1:1`), **Draw-Horizon-Line Auto-Leveler**, live straighten slider with alignment grid, 90° rotate, flip H/V, and perspective keystone correction.
+- **Under-Image Crop, Horizon, Compare & Virtual Copy Bar:** Interactive 8-handle Crop Box (`R`) with aspect presets (`Free`, `Orig`, `3:2`, `4:5`, `16:9`, `1:1`) and `Enter`/double-click auto-zoom-to-fit, **Draw-Horizon-Line Auto-Leveler** (`H`), live straighten slider with alignment grid, pixel-aligned Split Compare (`S`), quick Virtual Copy creation/rename, 90° rotate, flip H/V, and perspective keystone correction.
 - **Tone & Color:** **Brilliance AI** (adaptive shadow lift + highlight protection + vibrance), Temperature, Tint, Exposure (`±5 EV`), Contrast, Highlights, Shadows, Whites, Blacks.
 - **Presence & Curves:** Texture, Clarity, Dehaze, Vibrance, Saturation, and an interactive **RGB / R / G / B Spline Tone Curve** (monotone Fritsch-Carlson cubic Hermite LUT).
 - **Color Grading & Selective Color:** 8-band **HSL Mixer** (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta) + **3-Way Color Grading Wheels** (Shadows, Midtones, Highlights + Balance).
@@ -107,6 +112,7 @@ One-click downloads from public Hugging Face repositories with live MB/s progres
 | `Scroll` / `Ctrl+Scroll` | Mask Brush **Size** (`[` / `]`) | `Shift+Scroll` / `Alt+Scroll` | Mask Brush **Feather** (`Shift+[` / `]`) / **Flow** |
 | `1` – `5` / `6` – `9` | Star Ratings / Color Labels | `P` / `X` / `U` | Pick / Reject / Unflag |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo | `Ctrl+Shift+C` / `V` | Copy / Paste Develop Settings |
+| `Tab` / `F7` / `F8` | Hide/Show Both Panels / Presets / Develop | `Ctrl+Shift+D` / `Ctrl+'` | Create **Virtual Copy** (0 bytes duplicated) |
 | `Ctrl+A` / `Ctrl+E` | Select All (Browse) / Open Batch Export | `Double-Click Slider` | Reset slider to default |
 
 ---
