@@ -40,7 +40,7 @@ const TreeItem: React.FC<TreeItemProps> = ({ node, depth, allowExpand = true }) 
 
   const toggleExpand = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!allowExpand) return;
+    if (!canShowChevron) return;
     if (!expanded && children === null) {
       setLoading(true);
       try {

@@ -6,9 +6,11 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.6` Live Edited Thumbnails!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.7` Accurate Folder Tree Chevrons!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.6` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.7` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.7`:**
+  - **Accurate Subfolder Chevrons (`fs_browser.rs`, `FolderTree.tsx`):** Folder tree `>` chevrons now appear ONLY when a folder actually contains at least one visible subfolder (computed in parallel via short-circuiting `dir_has_visible_subfolders`, ignoring hidden `.kehys-masks`/system folders while keeping drive roots lazy).
 - **Completed in `v0.2.6`:**
   - **Live Edited Thumbnails in Develop Filmstrip & Browse Grid (`DevelopViewport.tsx`, `PhotoGrid.tsx`, `media.rs`, `pipeline.rs`):**
     - While dragging any slider, applying a preset, cropping, or editing a Virtual Copy in Develop, a zero-lag WebGL2 snapshot (`~0.3ms`, throttled + trailing-edge captured) updates the Develop filmstrip & Browse card thumbnails **live in real time** and caches the JPEG to disk (`%LOCALAPPDATA%/KehysRAW/cache/edited_thumbs/`).

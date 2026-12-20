@@ -135,6 +135,31 @@ mod win_drives {
     }
 }
 
+fn is_visible_dir_name(name: &str) -> bool {
+    !name.starts_with('.') && !name.starts_with('$') && name != "System Volume Information"
+}
+
+/// Fast non-recursive check: returns true as soon as the first visible child directory is found.
+/// Uses `file_type()` directly from directory enumeration (no extra `stat` syscalls on Windows/macOS).
+fn dir_has_visible_subfolders(path: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(path) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        if is_visible_dir_name(&name.to_string_lossy()) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn get_quick_roots() -> Vec<FolderNode> {
     let mut roots = Vec::new();
 
@@ -151,7 +176,7 @@ pub fn get_quick_roots() -> Vec<FolderNode> {
                 roots.push(FolderNode {
                     name: label.to_string(),
                     path: p.to_string_lossy().to_string(),
-                    has_children: true,
+                    has_children: dir_has_visible_subfolders(&p),
                     is_drive: false,
                 });
             }
@@ -191,14 +216,16 @@ pub fn get_quick_roots() -> Vec<FolderNode> {
     roots
 }
 
-/// Strictly non-recursive: lists ONLY immediate child directories without probing inside them.
+/// Lists ONLY immediate visible child directories and checks in parallel whether each has
+/// at least one visible subfolder (short-circuiting on the first match) so the UI only shows
+/// the `>` chevron when expandable subfolders actually exist.
 pub fn list_subfolders(folder: &str) -> Result<Vec<FolderNode>, String> {
     let path = Path::new(folder);
     if !path.is_dir() {
         return Err(format!("Not a directory: {}", folder));
     }
 
-    let mut children = Vec::new();
+    let mut raw_dirs: Vec<(String, PathBuf)> = Vec::new();
     let entries = fs::read_dir(path).map_err(|e| format!("Cannot read {}: {}", folder, e))?;
 
     for entry in entries.flatten() {
@@ -209,18 +236,24 @@ pub fn list_subfolders(folder: &str) -> Result<Vec<FolderNode>, String> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || name.starts_with('$') || name == "System Volume Information" {
+        if !is_visible_dir_name(&name) {
             continue;
         }
-        let full = entry.path();
-        children.push(FolderNode {
-            name,
-            path: full.to_string_lossy().to_string(),
-            // Lazy chevron: never dive into child directories just to check if they have children!
-            has_children: true,
-            is_drive: false,
-        });
+        raw_dirs.push((name, entry.path()));
     }
+
+    let mut children: Vec<FolderNode> = raw_dirs
+        .into_par_iter()
+        .map(|(name, full)| {
+            let has_children = dir_has_visible_subfolders(&full);
+            FolderNode {
+                name,
+                path: full.to_string_lossy().to_string(),
+                has_children,
+                is_drive: false,
+            }
+        })
+        .collect();
 
     children.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(children)
@@ -447,5 +480,24 @@ mod tests {
         for d in &drives {
             println!("Detected drive: {} -> {}", d.name, d.path);
         }
+    }
+
+    #[test]
+    fn test_list_subfolders_accurate_has_children() {
+        let tmp = std::env::temp_dir().join(format!("kehys_subfolders_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let with_sub = tmp.join("ParentWithSub");
+        let leaf_only = tmp.join("LeafWithHiddenOnly");
+        fs::create_dir_all(with_sub.join("ChildFolder")).unwrap();
+        fs::create_dir_all(leaf_only.join(".kehys-masks")).unwrap();
+        fs::write(leaf_only.join("shot.jpg"), b"fake").unwrap();
+
+        let subs = list_subfolders(tmp.to_str().unwrap()).unwrap();
+        let parent_node = subs.iter().find(|n| n.name == "ParentWithSub").unwrap();
+        let leaf_node = subs.iter().find(|n| n.name == "LeafWithHiddenOnly").unwrap();
+        assert!(parent_node.has_children, "Folder with visible child must show chevron");
+        assert!(!leaf_node.has_children, "Leaf folder (even with .kehys-masks) must NOT show chevron");
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
