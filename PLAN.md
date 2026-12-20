@@ -6,9 +6,11 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.11` Interactive First-Run Guided Tour & Help Menu!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.12` Right-Click Fast Export & Export as Previous!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.11` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.12` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.12`:**
+  - **Right-Click Fast Export & "Export as Previous" (`PhotoContextMenu.tsx`, `exportPresets.ts`, `PhotoGrid.tsx`, `DevelopViewport.tsx`):** Right-click any photo (or multi-selection) in Browse, the Develop canvas, or the Develop filmstrip to run **Export as Previous** (`Ctrl+Alt+Shift+E`, persisted across sessions) or **Fast Export with Preset ▸** (all saved custom Export Presets + 5 built-in presets), with a non-blocking live progress toast + cancel button, plus quick Develop / Virtual Copy / Copy-Paste actions.
 - **Completed in `v0.2.11`:**
   - **Interactive First-Run Guided Tour (`OnboardingTour.tsx`, `TopBar.tsx`, `darkroom.css`):** Automatically runs on first launch (persisted via `localStorage`), highlighting each major area of Kehys RAW with a glowing amber spotlight cutout, directional arrow, and step-by-step walkthrough (Folder Tree, Grid & Virtual Copies, Browse/Develop Switch, Local AI Models, Export & Export Presets, Help Menu). Replayable anytime from the new `?` Help menu in the TopBar (alongside Check for App Updates & Open Diagnostic Logs).
 - **Completed in `v0.2.10`:**

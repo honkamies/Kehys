@@ -32,6 +32,7 @@ export const PhotoGrid: React.FC = () => {
     selectPhoto,
     openInDevelop,
     createVirtualCopyForActive,
+    openPhotoContextMenu,
     liveThumbs,
     thumbVersions,
     setThumbSize,
@@ -249,6 +250,16 @@ export const PhotoGrid: React.FC = () => {
                 style={{ opacity: item.flag === 'reject' ? 0.48 : 1 }}
                 onClick={(e) => selectPhoto(item.path, e.ctrlKey || e.metaKey, e.shiftKey)}
                 onDoubleClick={() => openInDevelop(item.path)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const alreadySelected = selectedPaths.includes(item.path);
+                  const targets = alreadySelected ? selectedPaths : [item.path];
+                  if (!alreadySelected) {
+                    selectPhoto(item.path, false, false);
+                  }
+                  openPhotoContextMenu(e.clientX, e.clientY, item.path, targets);
+                }}
               >
                 {item.colorLabel !== 'none' && (
                   <div

@@ -1,14 +1,17 @@
 import { listen } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 import {
+  cancelExport,
   cancelFolderThumbs,
   checkAppUpdate,
   countFolderItems,
   createVirtualCopy,
   deleteVirtualCopy,
+  exportBatch,
   getAppVersion,
   getQuickRoots,
   listAiModels,
+  listExportPresets,
   listPresetFolders,
   listUserPresets,
   loadRecipe,
@@ -26,6 +29,9 @@ import {
   createDefaultLocalAdjustments,
   createDefaultRecipe,
   type EditRecipe,
+  type ExportConfig,
+  type ExportPreset,
+  type ExportProgressEvent,
   type FlagState,
   type FolderNode,
   type MaskComponent,
@@ -84,6 +90,41 @@ interface AiDenoiseProgressPayload {
 }
 
 const FAV_STORAGE_KEY = 'kehys_favorite_folders_v1';
+const LAST_EXPORT_STORAGE_KEY = 'kehys_last_export_v1';
+
+export interface SavedLastExport {
+  config: ExportConfig;
+  label: string;
+}
+
+export interface FastExportState {
+  running: boolean;
+  current: number;
+  total: number;
+  currentFile: string;
+  label: string;
+}
+
+export interface PhotoContextMenuState {
+  x: number;
+  y: number;
+  paths: string[];
+  primaryPath: string;
+}
+
+function loadLastExport(): SavedLastExport | null {
+  try {
+    const raw = localStorage.getItem(LAST_EXPORT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.config && typeof parsed.label === 'string') {
+      return parsed as SavedLastExport;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function loadSavedFavorites(): FolderNode[] {
   try {
@@ -143,6 +184,10 @@ interface AppState {
   aiActivity: AiActivityState | null;
   userPresets: UserPreset[];
   presetFolders: string[];
+  exportPresets: ExportPreset[];
+  lastExport: SavedLastExport | null;
+  fastExport: FastExportState | null;
+  photoContextMenu: PhotoContextMenuState | null;
   hoverPresetPreview: { name: string; recipe: EditRecipe } | null;
   presetHoverPreviewEnabled: boolean;
   presetsSidebarOpen: boolean;
@@ -175,6 +220,13 @@ interface AppState {
   deleteVirtualCopyItem: (virtualPath: string) => Promise<void>;
   applyPresetToSelected: (patch: Partial<EditRecipe>, label: string, resetBeforeApply?: boolean) => Promise<void>;
   refreshUserPresets: () => Promise<void>;
+  refreshExportPresets: () => Promise<void>;
+  setLastExport: (config: ExportConfig, label: string) => void;
+  runFastExport: (paths: string[], config: ExportConfig, label: string) => Promise<void>;
+  exportWithPrevious: (paths?: string[]) => Promise<void>;
+  cancelFastExport: () => void;
+  openPhotoContextMenu: (x: number, y: number, primaryPath: string, paths: string[]) => void;
+  closePhotoContextMenu: () => void;
   setHoverPresetPreview: (
     preview: { name: string; patch: Partial<EditRecipe>; resetBeforeApply?: boolean } | null
   ) => void;
@@ -299,6 +351,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   aiActivity: null,
   userPresets: [],
   presetFolders: ['My Presets'],
+  exportPresets: [],
+  lastExport: loadLastExport(),
+  fastExport: null,
+  photoContextMenu: null,
   hoverPresetPreview: null,
   presetHoverPreviewEnabled: (() => {
     try {
@@ -408,17 +464,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     try {
-      const [roots, models, diskPresets, diskFolders] = await Promise.all([
+      const [roots, models, diskPresets, diskFolders, diskExportPresets] = await Promise.all([
         getQuickRoots(),
         listAiModels(),
         listUserPresets().catch(() => [] as UserPreset[]),
         listPresetFolders().catch(() => ['My Presets']),
+        listExportPresets().catch(() => [] as ExportPreset[]),
       ]);
       set({
         quickRoots: roots,
         aiModels: models,
         userPresets: diskPresets,
         presetFolders: diskFolders.length ? diskFolders : ['My Presets'],
+        exportPresets: diskExportPresets,
       });
 
       // Load photo counts asynchronously for quick roots + favorites (non-recursive)
@@ -741,6 +799,125 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } catch {
       // ignore
+    }
+  },
+
+  refreshExportPresets: async () => {
+    try {
+      const list = await listExportPresets();
+      set({ exportPresets: list });
+    } catch {
+      // ignore
+    }
+  },
+
+  setLastExport: (config, label) => {
+    const saved: SavedLastExport = { config: structuredClone(config), label };
+    try {
+      localStorage.setItem(LAST_EXPORT_STORAGE_KEY, JSON.stringify(saved));
+    } catch {
+      // ignore
+    }
+    set({ lastExport: saved });
+  },
+
+  runFastExport: async (paths, config, label) => {
+    if (!paths.length) return;
+    if (get().fastExport?.running) {
+      set({ statusMessage: 'An export is already running — wait for it to finish or cancel it.' });
+      return;
+    }
+
+    // Flush any pending unsaved sidecar changes for active photo before exporting
+    const { activePath, recipe, currentFolder } = get();
+    if (activePath && paths.includes(activePath) && saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      await saveRecipe(activePath, recipe).catch(() => {});
+    }
+
+    // Resolve outputDir: if preset didn't pin a fixed folder, use currentFolder (or photo's folder)
+    const resolvedConfig: ExportConfig = {
+      ...config,
+      outputDir: config.outputDir?.trim() ? config.outputDir : currentFolder || '',
+    };
+
+    get().setLastExport(resolvedConfig, label);
+
+    const jobId = `fast_${Date.now()}`;
+    set({
+      fastExport: {
+        running: true,
+        current: 0,
+        total: paths.length,
+        currentFile: '',
+        label,
+      },
+      statusMessage: `Fast Export (${label}): starting ${paths.length} photo(s)…`,
+    });
+
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listen<ExportProgressEvent>('export-progress', (ev) => {
+        if (ev.payload.jobId !== jobId) return;
+        set({
+          fastExport: {
+            running: ev.payload.status === 'running',
+            current: ev.payload.current,
+            total: ev.payload.total,
+            currentFile: ev.payload.currentFile,
+            label,
+          },
+        });
+      });
+    } catch {
+      // ignore non-tauri env
+    }
+
+    try {
+      const files = await exportBatch(jobId, paths, resolvedConfig);
+      set({
+        fastExport: null,
+        statusMessage: `Fast Export (${label}) complete: ${files.length} file${files.length === 1 ? '' : 's'} saved.`,
+      });
+    } catch (err) {
+      set({
+        fastExport: null,
+        statusMessage: `Fast Export failed: ${String(err)}`,
+      });
+    } finally {
+      unlisten?.();
+    }
+  },
+
+  exportWithPrevious: async (overridePaths) => {
+    const { lastExport, module, activePath, selectedPaths } = get();
+    if (!lastExport) {
+      set({ statusMessage: 'No previous export settings yet — run an export first.' });
+      return;
+    }
+    const targets =
+      overridePaths && overridePaths.length > 0
+        ? overridePaths
+        : module === 'develop' && activePath
+          ? [activePath]
+          : selectedPaths;
+    if (!targets.length) return;
+    await get().runFastExport(targets, lastExport.config, lastExport.label);
+  },
+
+  cancelFastExport: () => {
+    cancelExport().catch(() => {});
+    set({ fastExport: null, statusMessage: 'Export cancelled.' });
+  },
+
+  openPhotoContextMenu: (x, y, primaryPath, paths) => {
+    set({ photoContextMenu: { x, y, primaryPath, paths } });
+  },
+
+  closePhotoContextMenu: () => {
+    if (get().photoContextMenu !== null) {
+      set({ photoContextMenu: null });
     }
   },
 

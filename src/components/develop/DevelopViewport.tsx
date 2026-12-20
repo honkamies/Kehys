@@ -75,6 +75,7 @@ export const DevelopViewport: React.FC = () => {
     createVirtualCopyForActive,
     renameVirtualCopyItem,
     deleteVirtualCopyItem,
+    openPhotoContextMenu,
     maskRefreshNonce,
     bumpMaskRefresh,
     hoverPresetPreview,
@@ -1016,7 +1017,9 @@ export const DevelopViewport: React.FC = () => {
                   : 'default',
         }}
         onContextMenu={(e) => {
-          if (activeTool === 'mask_sam') e.preventDefault();
+          e.preventDefault();
+          if (activeTool === 'mask_sam' || !activePath) return;
+          openPhotoContextMenu(e.clientX, e.clientY, activePath, [activePath]);
         }}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
@@ -1770,6 +1773,12 @@ export const DevelopViewport: React.FC = () => {
               data-film-path={m.path}
               className={`film-item ${isAct ? 'active' : ''}`}
               onClick={() => selectPhoto(m.path)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (m.path !== activePath) selectPhoto(m.path);
+                openPhotoContextMenu(e.clientX, e.clientY, m.path, [m.path]);
+              }}
               title={m.isVirtualCopy ? `${m.name} (Virtual Copy: ${m.copyName || 'Copy'})` : m.name}
             >
               <img

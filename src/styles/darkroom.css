@@ -1419,3 +1419,123 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   border-left: none;
   border-bottom: none;
 }
+
+/* Darkroom Photo Right-Click Context Menu & Fast Export Submenu */
+.ctx-menu {
+  position: fixed;
+  z-index: 120;
+  background: #1b1b1b;
+  border: 1px solid #3c3c3c;
+  border-radius: 7px;
+  padding: 4px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  user-select: none;
+}
+.ctx-menu-header {
+  padding: 5px 9px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-menu-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-1);
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: background 0.08s;
+}
+.ctx-menu-item:hover:not(:disabled),
+.ctx-menu-item.active {
+  background: var(--bg-hover);
+}
+.ctx-menu-item:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.ctx-menu-item.danger {
+  color: #f87171;
+}
+.ctx-menu-item.danger:hover {
+  background: rgba(224, 82, 82, 0.16);
+}
+.ctx-menu-sub {
+  font-size: 9.5px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-menu-kbd {
+  font-size: 9.5px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+.ctx-menu-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 4px;
+}
+.ctx-submenu-wrap {
+  position: relative;
+}
+.ctx-submenu {
+  position: absolute;
+  top: -4px;
+  width: 248px;
+  max-height: 340px;
+  overflow-y: auto;
+  background: #1b1b1b;
+  border: 1px solid #3c3c3c;
+  border-radius: 7px;
+  padding: 4px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.82);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  z-index: 125;
+}
+.ctx-submenu-section {
+  padding: 4px 8px 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Non-Blocking Fast Export Progress Toast */
+.fast-export-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 34px;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(20, 20, 20, 0.94);
+  border: 1px solid rgba(229, 169, 60, 0.6);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(6px);
+}

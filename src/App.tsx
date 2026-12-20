@@ -10,6 +10,7 @@ import { ExportModal } from './components/export/ExportModal';
 import { AiModelsModal } from './components/ai/AiModelsModal';
 import { UpdateModal } from './components/ui/UpdateModal';
 import { OnboardingTour } from './components/ui/OnboardingTour';
+import { PhotoContextMenu } from './components/ui/PhotoContextMenu';
 import { useAppStore } from './store/appStore';
 
 function getBrowseGridColumns(): number {
@@ -26,6 +27,8 @@ export const App: React.FC = () => {
     activePath,
     mediaItems,
     selectedPaths,
+    fastExport,
+    cancelFastExport,
     initApp,
   } = useAppStore();
   const activeItem = mediaItems.find((m) => m.path === activePath) ?? null;
@@ -80,6 +83,9 @@ export const App: React.FC = () => {
         } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
           e.preventDefault();
           s.redo();
+        } else if (k === 'e' && e.altKey && e.shiftKey) {
+          e.preventDefault();
+          s.exportWithPrevious();
         } else if (k === 'e') {
           e.preventDefault();
           if (s.selectedPaths.length > 0) s.setExportModalOpen(true);
@@ -273,6 +279,37 @@ export const App: React.FC = () => {
       <AiModelsModal />
       <UpdateModal />
       <OnboardingTour />
+      <PhotoContextMenu />
+
+      {/* Live Non-Blocking Fast Export Toast */}
+      {fastExport && fastExport.running && (
+        <div className="fast-export-toast">
+          <div className="thumb-spinner" />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 190 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 600 }}>
+              <span style={{ color: 'var(--accent)' }}>Fast Export: {fastExport.label}</span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}>
+                {fastExport.current}/{fastExport.total}
+              </span>
+            </div>
+            <div className="ai-progress-track">
+              <div
+                className="ai-progress-fill"
+                style={{
+                  width: `${Math.max(5, Math.round((fastExport.current / Math.max(1, fastExport.total)) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+          <button
+            className="btn"
+            style={{ padding: '2px 7px', fontSize: 10 }}
+            onClick={cancelFastExport}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
     </div>
   );
 };
