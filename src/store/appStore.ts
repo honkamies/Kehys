@@ -120,6 +120,7 @@ interface AppState {
   hoverPresetPreview: { name: string; recipe: EditRecipe } | null;
   presetHoverPreviewEnabled: boolean;
   presetsSidebarOpen: boolean;
+  developSidebarOpen: boolean;
   aiModelsModalOpen: boolean;
   exportModalOpen: boolean;
   statusMessage: string;
@@ -143,6 +144,8 @@ interface AppState {
   ) => void;
   setPresetHoverPreviewEnabled: (enabled: boolean) => void;
   setPresetsSidebarOpen: (open: boolean) => void;
+  setDevelopSidebarOpen: (open: boolean) => void;
+  toggleBothDevelopSidebars: () => void;
 
   updateRecipe: (updater: (r: EditRecipe) => EditRecipe, pushHistory?: boolean) => void;
   patchRecipe: (patch: Partial<EditRecipe>, pushHistory?: boolean) => void;
@@ -258,6 +261,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   presetsSidebarOpen: (() => {
     try {
       return localStorage.getItem('kehys_presets_sidebar_open_v1') !== '0';
+    } catch {
+      return true;
+    }
+  })(),
+  developSidebarOpen: (() => {
+    try {
+      return localStorage.getItem('kehys_develop_sidebar_open_v1') !== '0';
     } catch {
       return true;
     }
@@ -585,7 +595,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       // ignore
     }
-    set({ presetsSidebarOpen: open });
+    set({ presetsSidebarOpen: open, hoverPresetPreview: open ? get().hoverPresetPreview : null });
+  },
+
+  setDevelopSidebarOpen: (open) => {
+    try {
+      localStorage.setItem('kehys_develop_sidebar_open_v1', open ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ developSidebarOpen: open });
+  },
+
+  toggleBothDevelopSidebars: () => {
+    const { presetsSidebarOpen, developSidebarOpen } = get();
+    const next = !(presetsSidebarOpen || developSidebarOpen);
+    try {
+      localStorage.setItem('kehys_presets_sidebar_open_v1', next ? '1' : '0');
+      localStorage.setItem('kehys_develop_sidebar_open_v1', next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({
+      presetsSidebarOpen: next,
+      developSidebarOpen: next,
+      hoverPresetPreview: next ? get().hoverPresetPreview : null,
+    });
   },
 
   applyPresetToSelected: async (patch, label, resetBeforeApply = false) => {

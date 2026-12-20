@@ -88,6 +88,23 @@ export const App: React.FC = () => {
         return;
       }
 
+      // Tab / F7 / F8: Lightroom-style panel hide/show in Develop mode
+      if (s.module === 'develop' && e.key === 'Tab') {
+        e.preventDefault();
+        s.toggleBothDevelopSidebars();
+        return;
+      }
+      if (s.module === 'develop' && e.key === 'F7') {
+        e.preventDefault();
+        s.setPresetsSidebarOpen(!s.presetsSidebarOpen);
+        return;
+      }
+      if (s.module === 'develop' && e.key === 'F8') {
+        e.preventDefault();
+        s.setDevelopSidebarOpen(!s.developSidebarOpen);
+        return;
+      }
+
       const key = e.key.toLowerCase();
 
       // Prevent focused toolbar buttons from re-firing onClick when pressing Enter/Space
@@ -235,7 +252,7 @@ export const App: React.FC = () => {
         <span>
           {activePath ? activePath.split(/[\\/]/).pop() : 'No photo selected'}
           {selectedPaths.length > 1 ? ` (+${selectedPaths.length - 1} more)` : ''}
-          {'  •  '}Esc Back/Fit | Arrows Move | Enter/Space Open/Zoom | R Crop | H Horizon | \ Before | 1–5 Stars | Ctrl+E Export
+          {'  •  '}Esc Back/Fit | Tab Hide Panels | Arrows Move | R Crop | H Horizon | S Split | \ Before | 1–5 Stars | Ctrl+E Export
         </span>
       </footer>
 

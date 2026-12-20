@@ -68,6 +68,7 @@ export const DevelopViewport: React.FC = () => {
     bumpMaskRefresh,
     hoverPresetPreview,
     presetsSidebarOpen,
+    developSidebarOpen,
     setStatusMessage,
   } = useAppStore();
 
@@ -157,7 +158,7 @@ export const DevelopViewport: React.FC = () => {
     if (stageRef.current) obs.observe(stageRef.current);
     if (canvasRef.current) obs.observe(canvasRef.current);
     return () => obs.disconnect();
-  }, [imgVersion, zoom, pan, activeTool, recipe.crop.rotate90]);
+  }, [imgVersion, zoom, pan, activeTool, recipe.crop.rotate90, presetsSidebarOpen, developSidebarOpen]);
 
   // Initialize WebGL2 engine once
   useEffect(() => {
@@ -306,6 +307,7 @@ export const DevelopViewport: React.FC = () => {
     recipe,
     hoverPresetPreview,
     presetsSidebarOpen,
+    developSidebarOpen,
     imgVersion,
     activeMaskId,
     showMaskOverlay,

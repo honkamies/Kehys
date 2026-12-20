@@ -6,9 +6,11 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.3` Left Presets Sidebar, Folders & Hover Preview!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.4` Collapsible Panels & Edge Nudge Handles!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.3` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.4` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.4`:**
+  - **Collapsible Presets & Develop Panels with Tactile Edge Nudge Handles (`DevelopPresetsSidebar.tsx`, `DevelopRightPanel.tsx`, `darkroom.css`):** Both Left Presets and Right Develop/Masks panels can be hidden via header buttons, subtle inner-edge nudge tabs, or keyboard shortcuts (`Tab` hides/restores both panels together; `F7` toggles Presets; `F8` toggles Develop/Masks). When hidden, sleek zero-layout-width floating nudge pills sit gently at the left/right edges so the image expands to full width and pops back with one click.
 - **Completed in `v0.2.3`:**
   - **Dedicated Collapsible Left Presets Sidebar (`DevelopPresetsSidebar.tsx`):** Moved Presets to a dedicated Lightroom-style left panel in Develop mode (always visible alongside Develop & Masks on the right, with a 1-click collapse rail).
   - **Persistent Preset Folders (`presets.rs` + `PresetsPanel.tsx`):** Create, rename, and delete custom preset folders (`folders.json` + `.kehys-preset.json`), drag-and-drop presets directly onto folders, or use the quick Move-to-Folder menu. Built-in Studio Presets are also organized into collapsible category folders.

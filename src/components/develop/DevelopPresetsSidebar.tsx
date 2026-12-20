@@ -1,5 +1,12 @@
 import React from 'react';
-import { Eye, EyeOff, Palette, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Palette,
+  PanelLeftClose,
+} from 'lucide-react';
 import { useAppStore } from '../../store/appStore';
 import { PresetsPanel } from './PresetsPanel';
 
@@ -14,21 +21,20 @@ export const DevelopPresetsSidebar: React.FC = () => {
 
   if (!presetsSidebarOpen) {
     return (
-      <aside className="presets-collapsed-rail">
-        <button
-          className="presets-rail-btn"
-          onClick={() => setPresetsSidebarOpen(true)}
-          title="Open Presets panel"
-        >
-          <PanelLeftOpen size={14} style={{ color: 'var(--accent)' }} />
-          <span className="presets-rail-label">PRESETS</span>
-        </button>
-      </aside>
+      <button
+        className="panel-edge-nudge left"
+        onClick={() => setPresetsSidebarOpen(true)}
+        title="Show Presets panel (F7 or Tab)"
+        aria-label="Show Presets panel"
+      >
+        <ChevronRight size={14} />
+        <span className="nudge-pill-label">PRESETS</span>
+      </button>
     );
   }
 
   return (
-    <aside className="side-panel presets-left-panel">
+    <aside className="side-panel presets-left-panel" style={{ position: 'relative' }}>
       <div className="panel-header" style={{ padding: '7px 10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <Palette size={13} style={{ color: 'var(--accent)' }} />
@@ -52,7 +58,7 @@ export const DevelopPresetsSidebar: React.FC = () => {
             className="btn btn-ghost btn-icon"
             style={{ padding: 3 }}
             onClick={() => setPresetsSidebarOpen(false)}
-            title="Collapse Presets sidebar"
+            title="Hide Presets panel (F7 or Tab)"
           >
             <PanelLeftClose size={13} />
           </button>
@@ -82,6 +88,16 @@ export const DevelopPresetsSidebar: React.FC = () => {
       <div className="panel-scroll">
         <PresetsPanel />
       </div>
+
+      {/* Subtle inner edge nudge to collapse Presets from the middle edge */}
+      <button
+        className="panel-edge-nudge left-open"
+        onClick={() => setPresetsSidebarOpen(false)}
+        title="Hide Presets panel (F7 or Tab)"
+        aria-label="Hide Presets panel"
+      >
+        <ChevronLeft size={13} />
+      </button>
     </aside>
   );
 };

@@ -3,6 +3,8 @@ import {
   ArrowDown,
   ArrowUp,
   Brush,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Cpu,
   Eraser,
@@ -14,6 +16,7 @@ import {
   Minus,
   MousePointerClick,
   Palette,
+  PanelRightClose,
   Plus,
   RotateCw,
   Sliders,
@@ -93,6 +96,8 @@ export const DevelopRightPanel: React.FC = () => {
     aiModels,
     setAiModelsModalOpen,
     bumpMaskRefresh,
+    developSidebarOpen,
+    setDevelopSidebarOpen,
     setStatusMessage,
   } = useAppStore();
 
@@ -810,8 +815,22 @@ export const DevelopRightPanel: React.FC = () => {
     }
   };
 
+  if (!developSidebarOpen) {
+    return (
+      <button
+        className="panel-edge-nudge right"
+        onClick={() => setDevelopSidebarOpen(true)}
+        title="Show Develop & Masks panel (F8 or Tab)"
+        aria-label="Show Develop panel"
+      >
+        <ChevronLeft size={14} />
+        <span className="nudge-pill-label">DEVELOP</span>
+      </button>
+    );
+  }
+
   return (
-    <aside className="side-panel right">
+    <aside className="side-panel right" style={{ position: 'relative' }}>
       <HistogramPanel />
 
       <div className="dock-tabs">
@@ -826,6 +845,14 @@ export const DevelopRightPanel: React.FC = () => {
           onClick={() => setDockTab('masks')}
         >
           <Layers size={12} /> Masks {recipe.masks.length > 0 ? `(${recipe.masks.length})` : ''}
+        </button>
+        <button
+          className="btn btn-ghost btn-icon"
+          style={{ padding: '0 7px', borderRadius: 0, borderLeft: '1px solid var(--border)' }}
+          onClick={() => setDevelopSidebarOpen(false)}
+          title="Hide Develop & Masks panel (F8 or Tab)"
+        >
+          <PanelRightClose size={13} />
         </button>
       </div>
 
@@ -1476,6 +1503,16 @@ export const DevelopRightPanel: React.FC = () => {
         )}
 
       </div>
+
+      {/* Subtle inner edge nudge to collapse Develop panel from the middle edge */}
+      <button
+        className="panel-edge-nudge right-open"
+        onClick={() => setDevelopSidebarOpen(false)}
+        title="Hide Develop & Masks panel (F8 or Tab)"
+        aria-label="Hide Develop panel"
+      >
+        <ChevronRight size={13} />
+      </button>
     </aside>
   );
 };

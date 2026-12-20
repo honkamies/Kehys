@@ -186,6 +186,7 @@ html, body, #root {
 
 /* Main workspace split */
 .workspace-body {
+  position: relative;
   flex: 1;
   display: flex;
   min-height: 0;
@@ -871,42 +872,95 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   opacity: 1;
 }
 
-/* Left Presets Sidebar & Collapsed Rail */
+/* Left Presets Sidebar & Tactile Edge Nudge Handles */
 .presets-left-panel {
   width: 266px;
 }
-.presets-collapsed-rail {
-  width: 28px;
-  background: var(--bg-1);
-  border-right: 1px solid var(--border);
+
+.panel-edge-nudge {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 30;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 8px;
-  flex-shrink: 0;
-}
-.presets-rail-btn {
-  background: transparent;
-  border: none;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #3a3a3a;
+  background: rgba(24, 24, 24, 0.92);
   color: var(--text-2);
   cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 4px;
-  border-radius: 4px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55);
+  transition: background 0.12s, color 0.12s, border-color 0.12s, width 0.12s, opacity 0.14s;
 }
-.presets-rail-btn:hover {
-  background: var(--bg-2);
-  color: var(--text-1);
+.panel-edge-nudge:hover {
+  background: #25221c;
+  border-color: var(--accent);
+  color: var(--accent);
 }
-.presets-rail-label {
+
+/* Collapsed edge nudges (zero layout width, gently protruding from screen edge) */
+.panel-edge-nudge.left {
+  left: 0;
+  width: 20px;
+  padding: 12px 2px;
+  border-left: none;
+  border-radius: 0 7px 7px 0;
+}
+.panel-edge-nudge.left:hover {
+  width: 24px;
+}
+.panel-edge-nudge.right {
+  right: 0;
+  width: 20px;
+  padding: 12px 2px;
+  border-right: none;
+  border-radius: 7px 0 0 7px;
+}
+.panel-edge-nudge.right:hover {
+  width: 24px;
+}
+
+.nudge-pill-label {
   writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.12em;
+  user-select: none;
+}
+.panel-edge-nudge.left .nudge-pill-label {
+  transform: rotate(180deg);
+}
+
+/* Open-panel subtle inner edge nudges to close from the same vertical spot */
+.panel-edge-nudge.left-open {
+  right: -15px;
+  width: 15px;
+  height: 54px;
+  padding: 0;
+  border-left: none;
+  border-radius: 0 6px 6px 0;
+  opacity: 0.45;
+}
+.panel-edge-nudge.left-open:hover {
+  opacity: 1;
+  width: 18px;
+  right: -18px;
+}
+.panel-edge-nudge.right-open {
+  left: -15px;
+  width: 15px;
+  height: 54px;
+  padding: 0;
+  border-right: none;
+  border-radius: 6px 0 0 6px;
+  opacity: 0.45;
+}
+.panel-edge-nudge.right-open:hover {
+  opacity: 1;
+  width: 18px;
+  left: -18px;
 }
 
 /* Navigator-style Live Mini Preview */
