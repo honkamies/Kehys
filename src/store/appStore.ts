@@ -2,9 +2,11 @@ import { listen } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 import {
   cancelFolderThumbs,
+  checkAppUpdate,
   countFolderItems,
   createVirtualCopy,
   deleteVirtualCopy,
+  getAppVersion,
   getQuickRoots,
   listAiModels,
   listPresetFolders,
@@ -19,6 +21,7 @@ import {
 } from '../api/tauri';
 import {
   type AiModelInfo,
+  type AppUpdateInfo,
   type ColorLabel,
   createDefaultLocalAdjustments,
   createDefaultRecipe,
@@ -146,6 +149,10 @@ interface AppState {
   developSidebarOpen: boolean;
   aiModelsModalOpen: boolean;
   exportModalOpen: boolean;
+  updateModalOpen: boolean;
+  appVersion: string;
+  appUpdate: AppUpdateInfo | null;
+  checkingAppUpdate: boolean;
   statusMessage: string;
   maskRefreshNonce: number;
   liveThumbs: Record<string, string>;
@@ -212,6 +219,8 @@ interface AppState {
   ) => void;
   setExportModalOpen: (v: boolean) => void;
   setAiModelsModalOpen: (v: boolean) => void;
+  setUpdateModalOpen: (v: boolean) => void;
+  checkForAppUpdate: (manual?: boolean) => Promise<void>;
   setAiActivity: (a: AiActivityState | null) => void;
   refreshAiModels: () => Promise<void>;
   setStatusMessage: (msg: string) => void;
@@ -312,6 +321,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   })(),
   aiModelsModalOpen: false,
   exportModalOpen: false,
+  updateModalOpen: false,
+  appVersion: '',
+  appUpdate: null,
+  checkingAppUpdate: false,
   statusMessage: 'Ready — No catalog required. Browse any folder directly.',
   maskRefreshNonce: 0,
   liveThumbs: {},
@@ -408,6 +421,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (pics) {
         await get().openFolder(pics.path);
       }
+
+      // Read current version and check GitHub Releases silently in background
+      getAppVersion()
+        .then((v) => set({ appVersion: v }))
+        .catch(() => {});
+      get().checkForAppUpdate(false);
     } catch (e) {
       set({ statusMessage: `Init warning: ${String(e)}` });
     }
@@ -1109,6 +1128,30 @@ export const useAppStore = create<AppState>((set, get) => ({
   setFilter: (patch) => set(patch),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setAiModelsModalOpen: (aiModelsModalOpen) => set({ aiModelsModalOpen }),
+  setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen }),
+  checkForAppUpdate: async (manual = false) => {
+    set({ checkingAppUpdate: true });
+    try {
+      const info = await checkAppUpdate();
+      set({
+        appVersion: info.currentVersion,
+        appUpdate: info,
+        checkingAppUpdate: false,
+      });
+      if (info.updateAvailable) {
+        set({
+          statusMessage: `Update available: Kehys RAW v${info.latestVersion} (click the Update pill in the top bar).`,
+        });
+      } else if (manual) {
+        set({ statusMessage: `Kehys RAW v${info.currentVersion} is up to date.` });
+      }
+    } catch (err) {
+      set({ checkingAppUpdate: false });
+      if (manual) {
+        set({ statusMessage: `Update check failed: ${String(err)}` });
+      }
+    }
+  },
   setAiActivity: (aiActivity) => set({ aiActivity }),
   refreshAiModels: async () => {
     try {

@@ -8,6 +8,7 @@ import { DevelopViewport } from './components/develop/DevelopViewport';
 import { DevelopRightPanel } from './components/develop/DevelopRightPanel';
 import { ExportModal } from './components/export/ExportModal';
 import { AiModelsModal } from './components/ai/AiModelsModal';
+import { UpdateModal } from './components/ui/UpdateModal';
 import { useAppStore } from './store/appStore';
 
 function getBrowseGridColumns(): number {
@@ -50,6 +51,8 @@ export const App: React.FC = () => {
           s.setExportModalOpen(false);
         } else if (s.aiModelsModalOpen) {
           s.setAiModelsModalOpen(false);
+        } else if (s.updateModalOpen) {
+          s.setUpdateModalOpen(false);
         } else if (s.module === 'develop') {
           if (s.activeTool !== 'hand') {
             s.setActiveTool('hand');
@@ -63,7 +66,7 @@ export const App: React.FC = () => {
       }
 
       // Skip other shortcuts while modal dialogs are open
-      if (s.exportModalOpen || s.aiModelsModalOpen) return;
+      if (s.exportModalOpen || s.aiModelsModalOpen || s.updateModalOpen) return;
 
       // Ctrl / Cmd shortcuts
       if (e.ctrlKey || e.metaKey) {
@@ -265,6 +268,7 @@ export const App: React.FC = () => {
 
       <ExportModal />
       <AiModelsModal />
+      <UpdateModal />
     </div>
   );
 };

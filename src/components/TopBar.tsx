@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ArrowUpCircle,
   ClipboardCopy,
   ClipboardPaste,
   Cpu,
@@ -28,8 +29,11 @@ export const TopBar: React.FC = () => {
     copiedRecipe,
     savingSidecar,
     aiModels,
+    appVersion,
+    appUpdate,
     setAiModelsModalOpen,
     setExportModalOpen,
+    setUpdateModalOpen,
   } = useAppStore();
 
   const installedCount = aiModels.filter((m) => m.installed).length;
@@ -39,13 +43,28 @@ export const TopBar: React.FC = () => {
       <div className="brand">
         <span className="brand-dot" />
         <span>KEHYS RAW</span>
+        {appVersion && (
+          <button
+            className="btn btn-ghost"
+            style={{
+              padding: '1px 5px',
+              fontSize: 9.5,
+              color: 'var(--text-3)',
+              fontFamily: 'var(--font-mono)',
+            }}
+            onClick={() => setUpdateModalOpen(true)}
+            title="Check for Kehys RAW updates"
+          >
+            v{appVersion}
+          </button>
+        )}
         <span
           style={{
             fontSize: 10,
             fontWeight: 500,
             color: 'var(--text-3)',
             letterSpacing: '0.02em',
-            marginLeft: 4,
+            marginLeft: 2,
           }}
         >
           {savingSidecar ? 'Saving sidecar…' : 'Direct FS • Sidecar'}
@@ -115,6 +134,17 @@ export const TopBar: React.FC = () => {
         </button>
 
         <div style={{ width: 1, height: 18, background: 'var(--border)', margin: '0 2px' }} />
+
+        {appUpdate?.updateAvailable && (
+          <button
+            className="btn btn-active"
+            onClick={() => setUpdateModalOpen(true)}
+            title={`New version v${appUpdate.latestVersion} available on GitHub — click to download & install`}
+          >
+            <ArrowUpCircle size={13} />
+            Update v{appUpdate.latestVersion}
+          </button>
+        )}
 
         <button
           className="btn"

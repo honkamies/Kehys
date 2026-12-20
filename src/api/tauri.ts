@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   createDefaultRecipe,
   type AiModelInfo,
+  type AppUpdateInfo,
   type EditRecipe,
   type ExportConfig,
   type ExportPreset,
@@ -494,6 +495,39 @@ export async function exportBatch(
 
 export async function cancelExport(): Promise<void> {
   return invoke<void>('cmd_cancel_export');
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (isDemoMode()) return '0.2.10';
+  return invoke<string>('cmd_get_app_version');
+}
+
+export async function checkAppUpdate(): Promise<AppUpdateInfo> {
+  if (isDemoMode()) {
+    return {
+      currentVersion: '0.2.10',
+      latestVersion: '0.2.10',
+      updateAvailable: false,
+      releaseName: 'Kehys RAW 0.2.10',
+      releaseNotes: '',
+      releaseUrl: 'https://github.com/honkamies/Kehys/releases',
+      publishedAt: '',
+      installerSize: 0,
+    };
+  }
+  return invoke<AppUpdateInfo>('cmd_check_app_update');
+}
+
+export async function downloadAndLaunchInstaller(
+  url: string,
+  fileName: string
+): Promise<string> {
+  return invoke<string>('cmd_download_and_launch_installer', { url, fileName });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_open_external_url', { url });
 }
 
 export async function getSystemCapabilities(): Promise<Record<string, string>> {

@@ -10,6 +10,7 @@ pub mod presets;
 pub mod recipe;
 pub mod sidecar;
 pub mod thumb_worker;
+pub mod updater;
 
 use crate::ai_mask::generate_ai_mask;
 use crate::denoise::{
@@ -41,6 +42,9 @@ use crate::sidecar::{
     rename_virtual_copy, save_recipe,
 };
 use crate::thumb_worker::{cancel_active_thumb_job, start_folder_thumb_job};
+use crate::updater::{
+    check_app_update, download_and_launch_installer, open_external_url, AppUpdateInfo,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -358,6 +362,30 @@ fn cmd_cancel_export() {
 }
 
 #[tauri::command]
+fn cmd_get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+async fn cmd_check_app_update() -> Result<AppUpdateInfo, String> {
+    check_app_update().await
+}
+
+#[tauri::command]
+async fn cmd_download_and_launch_installer(
+    app: AppHandle,
+    url: String,
+    file_name: String,
+) -> Result<String, String> {
+    download_and_launch_installer(app, url, file_name).await
+}
+
+#[tauri::command]
+fn cmd_open_external_url(url: String) -> Result<(), String> {
+    open_external_url(&url)
+}
+
+#[tauri::command]
 fn cmd_get_ai_backend() -> String {
     get_ai_backend()
 }
@@ -613,6 +641,10 @@ pub fn run() {
             cmd_prepare_ai_denoise,
             cmd_export_batch,
             cmd_cancel_export,
+            cmd_get_app_version,
+            cmd_check_app_update,
+            cmd_download_and_launch_installer,
+            cmd_open_external_url,
             cmd_get_system_capabilities,
         ])
         .run(tauri::generate_context!())

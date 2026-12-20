@@ -288,6 +288,19 @@ export interface ExportPreset {
   config: ExportConfig;
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt: string;
+  installerName?: string | null;
+  installerUrl?: string | null;
+  installerSize: number;
+}
+
 export interface AiModelInfo {
   id: string;
   name: string;

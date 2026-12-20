@@ -6,9 +6,11 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.9` Export Presets!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.10` In-App GitHub Update Notifier & 1-Click Installer!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.9` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.10` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.10`:**
+  - **Built-in App Update Checker & 1-Click Installer (`updater.rs`, `UpdateModal.tsx`, `TopBar.tsx`):** Automatically checks GitHub Releases (`honkamies/Kehys/releases/latest`) on startup using numeric semver comparison, shows the current version badge (`v0.2.10`) and an amber **`Update vX.Y.Z`** pill in the TopBar when a newer release is published, and downloads + launches the exact OS/arch installer (`-setup.exe` / `.dmg`) with live MB/s progress.
 - **Completed in `v0.2.9`:**
   - **Custom & Built-in Export Presets (`presets.rs`, `ExportModal.tsx`):** Lightroom-style two-column Export modal with disk-backed `.kehys-export-preset.json` presets (`%LOCALAPPDATA%/KehysRAW/export-presets/`), save/update/delete/import/export, optional fixed destination pinning, and 5 built-in starter profiles (Full-Res JPEG, Web 2048px, Social WebP, Print 16-bit TIFF, Lossless PNG).
 - **Completed in `v0.2.8`:**
