@@ -53,4 +53,5 @@ jobs:
         run: rm -rf src-tauri/target/debug
 
       - name: Verify release binary builds cleanly
-        run: npx tauri build --no-bundle
+        working-directory: src-tauri
+        run: cargo build --release --locked

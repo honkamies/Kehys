@@ -4,11 +4,48 @@ use crate::models::{is_model_installed, model_dir};
 use image::imageops::FilterType;
 use image::GenericImageView;
 use rayon::prelude::*;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiDenoiseProgressEvent {
+    pub model_id: String,
+    pub stage: String, // "decoding" | "loading" | "processing" | "done" | "error"
+    pub tile: usize,
+    pub total_tiles: usize,
+    pub percent: f32,
+    pub backend: String,
+}
+
+fn emit_denoise_progress(
+    app: Option<&AppHandle>,
+    model_id: &str,
+    stage: &str,
+    tile: usize,
+    total_tiles: usize,
+    percent: f32,
+    backend: &str,
+) {
+    if let Some(handle) = app {
+        let _ = handle.emit(
+            "ai-denoise-progress",
+            AiDenoiseProgressEvent {
+                model_id: model_id.to_string(),
+                stage: stage.to_string(),
+                tile,
+                total_tiles,
+                percent,
+                backend: backend.to_string(),
+            },
+        );
+    }
+}
 
 /// Classical fast edge-aware YCbCr luminance & chroma noise reduction (runs offline with zero models).
 pub fn classical_denoise_rgb(
@@ -161,6 +198,17 @@ pub fn run_scunet_tiled(
     src: &[f32],
     model_id: &str,
 ) -> Result<Vec<f32>, String> {
+    run_scunet_tiled_with_progress(w, h, src, model_id, None)
+}
+
+#[cfg(feature = "ai-onnx")]
+pub fn run_scunet_tiled_with_progress(
+    w: usize,
+    h: usize,
+    src: &[f32],
+    model_id: &str,
+    app: Option<&AppHandle>,
+) -> Result<Vec<f32>, String> {
     use ndarray::Array4;
     use ort::value::TensorRef;
 
@@ -187,6 +235,8 @@ pub fn run_scunet_tiled(
     const TILE_SIZE: usize = 512;
     const OVERLAP: usize = 64;
     const STRIDE: usize = TILE_SIZE - OVERLAP;
+
+    emit_denoise_progress(app, model_id, "loading", 0, 0, 8.0, "");
 
     let (mut session, mut backend) = crate::models::build_ort_session_with_dims(
         &model_path,
@@ -249,6 +299,16 @@ pub fn run_scunet_tiled(
     let mut input = Array4::<f32>::zeros((1, 3, TILE_SIZE, TILE_SIZE));
 
     for (tile_idx, &(tx, ty, tw, th)) in tiles.iter().enumerate() {
+        let start_pct = 12.0 + (tile_idx as f32 / total_tiles.max(1) as f32) * 84.0;
+        emit_denoise_progress(
+            app,
+            model_id,
+            "processing",
+            tile_idx + 1,
+            total_tiles,
+            start_pct,
+            backend,
+        );
         set_last_op(&format!(
             "SCUNet {} tile {}/{} ({})",
             model_id,
@@ -346,6 +406,7 @@ pub fn run_scunet_tiled(
     }
 
     set_last_op("Idle");
+    emit_denoise_progress(app, model_id, "done", total_tiles, total_tiles, 100.0, backend);
     log_info(&format!(
         "SCUNet completed: model={} image={}x{} tiles={} backend={} elapsed={:.2}s",
         model_id,
@@ -369,6 +430,20 @@ pub fn run_scunet_tiled(
     Ok(classical_denoise_rgb(w, h, src, 75.0, 85.0, 40.0))
 }
 
+#[cfg(not(feature = "ai-onnx"))]
+pub fn run_scunet_tiled_with_progress(
+    w: usize,
+    h: usize,
+    src: &[f32],
+    model_id: &str,
+    app: Option<&AppHandle>,
+) -> Result<Vec<f32>, String> {
+    emit_denoise_progress(app, model_id, "processing", 1, 1, 50.0, "Classical");
+    let out = classical_denoise_rgb(w, h, src, 75.0, 85.0, 40.0);
+    emit_denoise_progress(app, model_id, "done", 1, 1, 100.0, "Classical");
+    Ok(out)
+}
+
 static DENOISE_COMPUTE_LOCK: once_cell::sync::Lazy<std::sync::Mutex<()>> =
     once_cell::sync::Lazy::new(|| std::sync::Mutex::new(()));
 
@@ -378,9 +453,19 @@ pub fn get_or_compute_ai_denoise_preview(
     model_id: &str,
     max_dim: u32,
 ) -> Result<Vec<u8>, String> {
+    get_or_compute_ai_denoise_preview_with_progress(photo_path, model_id, max_dim, None)
+}
+
+pub fn get_or_compute_ai_denoise_preview_with_progress(
+    photo_path: &Path,
+    model_id: &str,
+    max_dim: u32,
+    app: Option<&AppHandle>,
+) -> Result<Vec<u8>, String> {
     let cache_path = ai_denoise_cache_path(photo_path, model_id, max_dim);
     if cache_path.is_file() {
         if let Ok(opened) = image::open(&cache_path) {
+            emit_denoise_progress(app, model_id, "done", 1, 1, 100.0, "Cached");
             let img = opened.to_rgb8();
             let mut buf = Cursor::new(Vec::new());
             let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 96);
@@ -397,6 +482,7 @@ pub fn get_or_compute_ai_denoise_preview(
     // Re-check cache after acquiring lock
     if cache_path.is_file() {
         if let Ok(opened) = image::open(&cache_path) {
+            emit_denoise_progress(app, model_id, "done", 1, 1, 100.0, "Cached");
             let img = opened.to_rgb8();
             let mut buf = Cursor::new(Vec::new());
             let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 96);
@@ -405,6 +491,7 @@ pub fn get_or_compute_ai_denoise_preview(
         }
     }
 
+    emit_denoise_progress(app, model_id, "decoding", 0, 0, 4.0, "");
     log_info(&format!(
         "Computing AI denoise preview: photo={:?} model={} max_dim={}",
         photo_path.file_name().unwrap_or_default(),
@@ -422,10 +509,12 @@ pub fn get_or_compute_ai_denoise_preview(
 
     let (w, h, src) = dynamic_to_rgb_f32(&resized);
     let denoised = if is_model_installed(model_id) {
-        run_scunet_tiled(w as usize, h as usize, &src, model_id)?
+        run_scunet_tiled_with_progress(w as usize, h as usize, &src, model_id, app)?
     } else {
-        // High-quality classical fallback if user tests before downloading SCUNet
-        classical_denoise_rgb(w as usize, h as usize, &src, 70.0, 85.0, 45.0)
+        emit_denoise_progress(app, model_id, "processing", 1, 1, 55.0, "Edge-Aware CPU");
+        let res = classical_denoise_rgb(w as usize, h as usize, &src, 70.0, 85.0, 45.0);
+        emit_denoise_progress(app, model_id, "done", 1, 1, 100.0, "Edge-Aware CPU");
+        res
     };
 
     let rgb8 = rgb_f32_to_rgb8(w, h, &denoised);

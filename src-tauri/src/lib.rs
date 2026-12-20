@@ -12,7 +12,9 @@ pub mod sidecar;
 pub mod thumb_worker;
 
 use crate::ai_mask::generate_ai_mask;
-use crate::denoise::get_or_compute_ai_denoise_preview;
+use crate::denoise::{
+    get_or_compute_ai_denoise_preview, get_or_compute_ai_denoise_preview_with_progress,
+};
 use crate::export::{cancel_export, run_batch_export, ExportConfig};
 use crate::fs_browser::{
     build_media_item_for_virtual_copy, count_folder_media_batch, get_quick_roots, list_subfolders,
@@ -295,12 +297,19 @@ async fn cmd_generate_ai_mask(
 
 #[tauri::command]
 async fn cmd_prepare_ai_denoise(
+    app: AppHandle,
     photo_path: String,
     model_id: String,
     max_dim: u32,
 ) -> Result<bool, String> {
     tokio::task::spawn_blocking(move || {
-        get_or_compute_ai_denoise_preview(Path::new(&photo_path), &model_id, max_dim).map(|_| true)
+        get_or_compute_ai_denoise_preview_with_progress(
+            Path::new(&photo_path),
+            &model_id,
+            max_dim,
+            Some(&app),
+        )
+        .map(|_| true)
     })
     .await
     .map_err(|e| e.to_string())?

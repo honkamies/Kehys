@@ -94,6 +94,8 @@ export const DevelopRightPanel: React.FC = () => {
     showMaskOverlay,
     setShowMaskOverlay,
     aiModels,
+    aiActivity,
+    setAiActivity,
     setAiModelsModalOpen,
     bumpMaskRefresh,
     developSidebarOpen,
@@ -149,6 +151,12 @@ export const DevelopRightPanel: React.FC = () => {
     }
     if (!activePath) return;
     setBusyAi('denoise');
+    setAiActivity({
+      kind: 'denoise',
+      title: recipe.aiDenoiseModel === 'scunet_gan' ? 'AI Denoise (SCUNet GAN)' : 'AI Denoise (SCUNet PSNR)',
+      detail: 'Preparing image for AI Noise Reduction…',
+      percent: 4,
+    });
     setStatusMessage('Running AI Noise Reduction (SCUNet / Edge-Aware)…');
     try {
       await prepareAiDenoise(activePath, recipe.aiDenoiseModel, 2048);
@@ -163,6 +171,7 @@ export const DevelopRightPanel: React.FC = () => {
       setStatusMessage(`AI Denoise failed: ${String(err)}`);
     } finally {
       setBusyAi(null);
+      setAiActivity(null);
     }
   };
 
@@ -172,6 +181,12 @@ export const DevelopRightPanel: React.FC = () => {
   ) => {
     if (!activePath) return;
     setBusyAi(aiKind);
+    setAiActivity({
+      kind: 'mask',
+      title: `AI Mask: ${label}`,
+      detail: 'Running local ONNX segmentation…',
+      percent: null,
+    });
     setStatusMessage(`Generating AI ${label} mask…`);
     try {
       const maskId = `ai_${aiKind}_${Date.now().toString(36)}`;
@@ -199,6 +214,7 @@ export const DevelopRightPanel: React.FC = () => {
       setStatusMessage(`AI Mask failed: ${String(err)}`);
     } finally {
       setBusyAi(null);
+      setAiActivity(null);
     }
   };
 
@@ -464,16 +480,23 @@ export const DevelopRightPanel: React.FC = () => {
                   </button>
                 )}
                 <button
-                  className={`btn ${recipe.aiDenoiseEnabled ? 'btn-primary' : ''}`}
+                  className={`btn ${recipe.aiDenoiseEnabled ? 'btn-primary' : busyAi === 'denoise' ? 'btn-active' : ''}`}
                   style={{ padding: '2px 9px', fontSize: 10.5 }}
                   disabled={busyAi === 'denoise'}
                   onClick={() => handleToggleAiDenoise(!recipe.aiDenoiseEnabled)}
                 >
-                  {busyAi === 'denoise'
-                    ? 'Denoising…'
-                    : recipe.aiDenoiseEnabled
-                      ? 'ON'
-                      : 'Enable AI'}
+                  {busyAi === 'denoise' ? (
+                    <>
+                      <span className="ai-btn-spinner" />
+                      {aiActivity?.kind === 'denoise' && typeof aiActivity.percent === 'number'
+                        ? `${aiActivity.percent}%`
+                        : 'Working…'}
+                    </>
+                  ) : recipe.aiDenoiseEnabled ? (
+                    'ON'
+                  ) : (
+                    'Enable AI'
+                  )}
                 </button>
               </div>
             </div>
@@ -500,6 +523,27 @@ export const DevelopRightPanel: React.FC = () => {
                 Models
               </button>
             </div>
+
+            {busyAi === 'denoise' && (
+              <div className="ai-inline-progress">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--accent)' }}>
+                  <span>{aiActivity?.detail || 'Running AI Noise Reduction…'}</span>
+                  <span style={{ fontFamily: 'var(--font-mono)' }}>
+                    {typeof aiActivity?.percent === 'number' ? `${aiActivity.percent}%` : ''}
+                  </span>
+                </div>
+                <div className="ai-progress-track">
+                  <div
+                    className={`ai-progress-fill ${typeof aiActivity?.percent === 'number' ? '' : 'indeterminate'}`}
+                    style={
+                      typeof aiActivity?.percent === 'number'
+                        ? { width: `${Math.max(4, aiActivity.percent)}%` }
+                        : undefined
+                    }
+                  />
+                </div>
+              </div>
+            )}
 
             {recipe.aiDenoiseEnabled && (
               <SliderRow

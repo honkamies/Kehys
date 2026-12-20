@@ -61,6 +61,25 @@ export interface ThumbProgress {
   active: boolean;
 }
 
+export interface AiActivityState {
+  kind: 'denoise' | 'mask';
+  title: string;
+  detail: string;
+  percent: number | null;
+  tile?: number;
+  totalTiles?: number;
+  backend?: string;
+}
+
+interface AiDenoiseProgressPayload {
+  modelId: string;
+  stage: string;
+  tile: number;
+  totalTiles: number;
+  percent: number;
+  backend: string;
+}
+
 const FAV_STORAGE_KEY = 'kehys_favorite_folders_v1';
 
 function loadSavedFavorites(): FolderNode[] {
@@ -118,6 +137,7 @@ interface AppState {
 
   // AI & Modals & Presets
   aiModels: AiModelInfo[];
+  aiActivity: AiActivityState | null;
   userPresets: UserPreset[];
   presetFolders: string[];
   hoverPresetPreview: { name: string; recipe: EditRecipe } | null;
@@ -192,6 +212,7 @@ interface AppState {
   ) => void;
   setExportModalOpen: (v: boolean) => void;
   setAiModelsModalOpen: (v: boolean) => void;
+  setAiActivity: (a: AiActivityState | null) => void;
   refreshAiModels: () => Promise<void>;
   setStatusMessage: (msg: string) => void;
 }
@@ -264,6 +285,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   histogram: null,
 
   aiModels: [],
+  aiActivity: null,
   userPresets: [],
   presetFolders: ['My Presets'],
   hoverPresetPreview: null,
@@ -329,6 +351,33 @@ export const useAppStore = create<AppState>((set, get) => ({
             ? `${s.mediaItems.length} photos ready in ${payload.folder}`
             : `Generating previews: ${payload.completed} / ${payload.total} (${payload.threads} threads)`,
         }));
+      }).catch(() => {});
+
+      listen<AiDenoiseProgressPayload>('ai-denoise-progress', (ev) => {
+        const p = ev.payload;
+        if (p.stage === 'done' || p.stage === 'error') {
+          set({ aiActivity: null });
+          return;
+        }
+        const detail =
+          p.stage === 'decoding'
+            ? 'Decoding image for neural denoising…'
+            : p.stage === 'loading'
+              ? 'Loading SCUNet ONNX model…'
+              : p.totalTiles > 1
+                ? `Denoising tile ${p.tile} / ${p.totalTiles}`
+                : 'Applying neural noise reduction…';
+        set({
+          aiActivity: {
+            kind: 'denoise',
+            title: p.modelId === 'scunet_gan' ? 'AI Denoise (SCUNet GAN)' : 'AI Denoise (SCUNet PSNR)',
+            detail,
+            percent: Math.round(Math.min(100, Math.max(0, p.percent))),
+            tile: p.tile,
+            totalTiles: p.totalTiles,
+            backend: p.backend || undefined,
+          },
+        });
       }).catch(() => {});
     }
 
@@ -1060,6 +1109,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setFilter: (patch) => set(patch),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setAiModelsModalOpen: (aiModelsModalOpen) => set({ aiModelsModalOpen }),
+  setAiActivity: (aiActivity) => set({ aiActivity }),
   refreshAiModels: async () => {
     try {
       const models = await listAiModels();

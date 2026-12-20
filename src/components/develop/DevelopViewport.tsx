@@ -15,6 +15,7 @@ import {
   Pencil,
   RotateCcw,
   RotateCw,
+  Sparkles,
   SplitSquareHorizontal,
   Trash2,
   ZoomIn,
@@ -77,6 +78,7 @@ export const DevelopViewport: React.FC = () => {
     maskRefreshNonce,
     bumpMaskRefresh,
     hoverPresetPreview,
+    aiActivity,
     presetsSidebarOpen,
     developSidebarOpen,
     liveThumbs,
@@ -1075,12 +1077,66 @@ export const DevelopViewport: React.FC = () => {
         )}
 
         {/* Live Preset Hover Preview Pill Badge */}
-        {hoverPresetPreview && !loadingImg && (
+        {hoverPresetPreview && !loadingImg && !aiActivity && (
           <div className="preset-hover-badge">
             <span className="preset-hover-dot" />
             <span>Previewing Preset: <strong>{hoverPresetPreview.name}</strong></span>
             <span style={{ opacity: 0.65, fontSize: 10 }}>(Click to apply)</span>
           </div>
+        )}
+
+        {/* Animated AI Processing Overlay (SCUNet Denoise & AI Masking) */}
+        {aiActivity && (
+          <>
+            {canvasBox.width > 0 && (
+              <div
+                className="ai-scan-frame"
+                style={{
+                  left: canvasBox.left,
+                  top: canvasBox.top,
+                  width: canvasBox.width,
+                  height: canvasBox.height,
+                }}
+              >
+                <div className="ai-scan-beam" />
+              </div>
+            )}
+            <div className="ai-processing-card">
+              <div className="ai-spinner-ring">
+                <Sparkles size={15} style={{ color: 'var(--accent)' }} />
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 230 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontWeight: 700, fontSize: 12, color: 'var(--text-1)' }}>
+                    {aiActivity.title}
+                  </span>
+                  {aiActivity.backend && (
+                    <span className="badge badge-vc" style={{ fontSize: 9.5 }}>
+                      {aiActivity.backend}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--text-2)' }}>
+                  <span>{aiActivity.detail}</span>
+                  {typeof aiActivity.percent === 'number' && (
+                    <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)', fontWeight: 700 }}>
+                      {aiActivity.percent}%
+                    </span>
+                  )}
+                </div>
+                <div className="ai-progress-track">
+                  <div
+                    className={`ai-progress-fill ${typeof aiActivity.percent === 'number' ? '' : 'indeterminate'}`}
+                    style={
+                      typeof aiActivity.percent === 'number'
+                        ? { width: `${Math.max(4, aiActivity.percent)}%` }
+                        : undefined
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+          </>
         )}
 
         {/* Live Alignment Grid while dragging Horizon Slider */}

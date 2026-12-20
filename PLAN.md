@@ -6,9 +6,11 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.7` Accurate Folder Tree Chevrons!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.8` Live AI Processing Animation & Progress!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.7` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.8` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.8`:**
+  - **Live AI Denoise & AI Mask Progress Animation (`denoise.rs`, `DevelopViewport.tsx`, `DevelopRightPanel.tsx`, `darkroom.css`):** Streams real-time tile-by-tile `ai-denoise-progress` events from Rust SCUNet (stage, tile `X / N`, GPU/CPU backend badge, and exact percentage), displaying an animated amber scanner beam across the photo canvas, a frosted-glass AI processing card with spinning dual-ring loader + live progress bar, and an inline spinner + progress bar right inside the AI Noise Reduction card (including when pinned in ★ Favorites).
 - **Completed in `v0.2.7`:**
   - **Accurate Subfolder Chevrons (`fs_browser.rs`, `FolderTree.tsx`):** Folder tree `>` chevrons now appear ONLY when a folder actually contains at least one visible subfolder (computed in parallel via short-circuiting `dir_has_visible_subfolders`, ignoring hidden `.kehys-masks`/system folders while keeping drive roots lazy).
 - **Completed in `v0.2.6`:**
