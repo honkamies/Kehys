@@ -22,9 +22,11 @@ export const App: React.FC = () => {
     module,
     statusMessage,
     activePath,
+    mediaItems,
     selectedPaths,
     initApp,
   } = useAppStore();
+  const activeItem = mediaItems.find((m) => m.path === activePath) ?? null;
 
   useEffect(() => {
     initApp();
@@ -81,6 +83,9 @@ export const App: React.FC = () => {
         } else if (k === 'v' && e.shiftKey) {
           e.preventDefault();
           s.pasteSettingsToSelected();
+        } else if ((k === "'" || (k === 'd' && e.shiftKey)) && s.activePath) {
+          e.preventDefault();
+          s.createVirtualCopyForActive();
         } else if (k === 'a' && s.module === 'browse' && s.mediaItems.length > 0) {
           e.preventDefault();
           useAppStore.setState({ selectedPaths: s.mediaItems.map((m) => m.path) });
@@ -250,9 +255,11 @@ export const App: React.FC = () => {
       <footer className="statusbar">
         <span>{statusMessage}</span>
         <span>
-          {activePath ? activePath.split(/[\\/]/).pop() : 'No photo selected'}
+          {activeItem
+            ? `${activeItem.name}${activeItem.isVirtualCopy ? ` [VC: ${activeItem.copyName || 'Copy'}]` : ''}`
+            : 'No photo selected'}
           {selectedPaths.length > 1 ? ` (+${selectedPaths.length - 1} more)` : ''}
-          {'  •  '}Esc Back/Fit | Tab Hide Panels | Arrows Move | R Crop | H Horizon | S Split | \ Before | 1–5 Stars | Ctrl+E Export
+          {'  •  '}Esc Back/Fit | Tab Panels | Ctrl+Shift+D Virtual Copy | R Crop | S Split | \ Before | Ctrl+E Export
         </span>
       </footer>
 

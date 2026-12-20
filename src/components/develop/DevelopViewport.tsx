@@ -5,15 +5,18 @@ import {
   ChevronRight,
   Columns2,
   Compass,
+  CopyPlus,
   Crop,
   Eye,
   FlipHorizontal,
   FlipVertical,
   Hand,
   Maximize2,
+  Pencil,
   RotateCcw,
   RotateCw,
   SplitSquareHorizontal,
+  Trash2,
   ZoomIn,
 } from 'lucide-react';
 import { buildMediaUrl, generateAiMask } from '../../api/tauri';
@@ -64,6 +67,9 @@ export const DevelopViewport: React.FC = () => {
     commitHistoryPoint,
     selectPhoto,
     stepPhoto,
+    createVirtualCopyForActive,
+    renameVirtualCopyItem,
+    deleteVirtualCopyItem,
     maskRefreshNonce,
     bumpMaskRefresh,
     hoverPresetPreview,
@@ -74,6 +80,9 @@ export const DevelopViewport: React.FC = () => {
 
   const [loadingImg, setLoadingImg] = useState(false);
   const [imgVersion, setImgVersion] = useState(0);
+  const [renamingVc, setRenamingVc] = useState(false);
+  const [vcRenameDraft, setVcRenameDraft] = useState('');
+  const activeItem = mediaItems.find((m) => m.path === activePath) ?? null;
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [draggingPan, setDraggingPan] = useState(false);
   const [draggingSplit, setDraggingSplit] = useState(false);
@@ -1440,7 +1449,7 @@ export const DevelopViewport: React.FC = () => {
 
         <div className="under-bar-divider" />
 
-        {/* Quick Split Compare shortcut right under image */}
+        {/* Quick Split Compare & Virtual Copy right under image */}
         <div className="under-bar-group">
           <button
             className={`btn ${beforeAfterMode === 'split' ? 'btn-primary' : ''}`}
@@ -1454,6 +1463,74 @@ export const DevelopViewport: React.FC = () => {
             <SplitSquareHorizontal size={12} />
             Compare (S)
           </button>
+
+          <button
+            className="btn"
+            style={{ padding: '3px 8px' }}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              createVirtualCopyForActive();
+            }}
+            title="Create Virtual Copy of this edit (Ctrl+' or Ctrl+Shift+D) — 0 bytes duplicated"
+          >
+            <CopyPlus size={12} />
+            Virtual Copy
+          </button>
+
+          {activeItem?.isVirtualCopy && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {renamingVc ? (
+                <>
+                  <input
+                    className="dark-input"
+                    style={{ width: 110, padding: '2px 5px', fontSize: 10.5 }}
+                    value={vcRenameDraft}
+                    onChange={(e) => setVcRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && vcRenameDraft.trim()) {
+                        renameVirtualCopyItem(activeItem.path, vcRenameDraft);
+                        setRenamingVc(false);
+                      }
+                      if (e.key === 'Escape') setRenamingVc(false);
+                    }}
+                    autoFocus
+                  />
+                  <button
+                    className="btn btn-primary"
+                    style={{ padding: '2px 5px' }}
+                    onClick={() => {
+                      renameVirtualCopyItem(activeItem.path, vcRenameDraft);
+                      setRenamingVc(false);
+                    }}
+                  >
+                    <Check size={11} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span
+                    className="badge badge-vc"
+                    style={{ cursor: 'pointer' }}
+                    title="Click to rename Virtual Copy"
+                    onClick={() => {
+                      setVcRenameDraft(activeItem.copyName || '');
+                      setRenamingVc(true);
+                    }}
+                  >
+                    VC: {activeItem.copyName || 'Copy'} <Pencil size={9} style={{ marginLeft: 3 }} />
+                  </span>
+                  <button
+                    className="btn btn-icon btn-ghost"
+                    style={{ width: 22, height: 22, color: 'var(--danger)' }}
+                    title="Delete Virtual Copy (original photo untouched)"
+                    onClick={() => deleteVirtualCopyItem(activeItem.path)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="under-bar-divider" />
@@ -1535,7 +1612,7 @@ export const DevelopViewport: React.FC = () => {
               data-film-path={m.path}
               className={`film-item ${isAct ? 'active' : ''}`}
               onClick={() => selectPhoto(m.path)}
-              title={m.name}
+              title={m.isVirtualCopy ? `${m.name} (Virtual Copy: ${m.copyName || 'Copy'})` : m.name}
             >
               <img
                 src={buildMediaUrl('thumb', { path: m.path, size: 420 })}
@@ -1543,7 +1620,12 @@ export const DevelopViewport: React.FC = () => {
                 loading="lazy"
                 decoding="async"
               />
-              {m.hasSidecar && (
+              {m.isVirtualCopy && (
+                <span className="film-vc-badge" title={m.copyName || 'Virtual Copy'}>
+                  VC
+                </span>
+              )}
+              {m.hasSidecar && !m.isVirtualCopy && (
                 <span
                   style={{
                     position: 'absolute',

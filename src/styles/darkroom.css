@@ -1089,3 +1089,62 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   background: var(--accent);
   box-shadow: 0 0 6px var(--accent);
 }
+
+/* Virtual Copy Badges, Folded Corner & Quick Card Action */
+.badge-vc {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(229, 169, 60, 0.22);
+  border: 1px solid rgba(229, 169, 60, 0.72);
+  color: #ffd27d;
+  font-weight: 700;
+}
+.vc-corner-fold {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 14px 0 0 14px;
+  border-color: transparent transparent transparent var(--accent);
+  filter: drop-shadow(1px -1px 2px rgba(0, 0, 0, 0.75));
+  pointer-events: none;
+}
+.photo-card-vc-btn {
+  position: absolute;
+  bottom: 5px;
+  right: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 16, 16, 0.84);
+  color: var(--text-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, border-color 0.12s, color 0.12s;
+}
+.photo-card:hover .photo-card-vc-btn {
+  opacity: 1;
+}
+.photo-card-vc-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.film-vc-badge {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(229, 169, 60, 0.92);
+  color: #141414;
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 12px;
+  pointer-events: none;
+}

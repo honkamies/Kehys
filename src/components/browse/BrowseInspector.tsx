@@ -1,5 +1,5 @@
-import React from 'react';
-import { Download, Flag, Sliders, Star, XCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, CopyPlus, Download, Flag, Pencil, Sliders, Star, Trash2, XCircle } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../../presets/builtinPresets';
 import { useAppStore } from '../../store/appStore';
 import type { ColorLabel } from '../../types/edit';
@@ -20,6 +20,9 @@ export const BrowseInspector: React.FC = () => {
     selectedPaths,
     recipe,
     openInDevelop,
+    createVirtualCopyForActive,
+    renameVirtualCopyItem,
+    deleteVirtualCopyItem,
     setRatingForSelected,
     setFlagForSelected,
     setColorLabelForSelected,
@@ -29,6 +32,13 @@ export const BrowseInspector: React.FC = () => {
   } = useAppStore();
 
   const item = mediaItems.find((m) => m.path === activePath) ?? null;
+  const [vcNameInput, setVcNameInput] = useState('');
+  const [editingVcName, setEditingVcName] = useState(false);
+
+  useEffect(() => {
+    setVcNameInput(item?.copyName || '');
+    setEditingVcName(false);
+  }, [item?.path, item?.copyName]);
 
   return (
     <aside className="side-panel right">
@@ -45,7 +55,12 @@ export const BrowseInspector: React.FC = () => {
         ) : (
           <>
             <div style={{ padding: 12, borderBottom: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontWeight: 600, fontSize: 12.5, wordBreak: 'break-all' }}>{item.name}</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 600, fontSize: 12.5, wordBreak: 'break-all' }}>{item.name}</span>
+                {item.isVirtualCopy && (
+                  <span className="badge badge-vc">VC • {item.copyName || 'Copy'}</span>
+                )}
+              </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <button
                   className="btn btn-primary"
@@ -57,12 +72,87 @@ export const BrowseInspector: React.FC = () => {
                 </button>
                 <button
                   className="btn"
+                  onClick={() => createVirtualCopyForActive(item.path)}
+                  title="Create Virtual Copy (Ctrl+' or Ctrl+Shift+D) — zero disk duplication"
+                >
+                  <CopyPlus size={13} />
+                </button>
+                <button
+                  className="btn"
                   onClick={() => setExportModalOpen(true)}
                   title="Export Selected"
                 >
                   <Download size={13} />
                 </button>
               </div>
+
+              {item.isVirtualCopy && (
+                <div
+                  style={{
+                    background: '#1c1914',
+                    border: '1px solid rgba(229,169,60,0.45)',
+                    borderRadius: 5,
+                    padding: '7px 8px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5 }}>
+                    <span style={{ color: 'var(--accent)', fontWeight: 700 }}>VIRTUAL COPY</span>
+                    <span style={{ color: 'var(--text-3)', fontSize: 9.5 }}>0 bytes duplicated</span>
+                  </div>
+                  {editingVcName ? (
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <input
+                        className="dark-input"
+                        style={{ flex: 1, fontSize: 11 }}
+                        value={vcNameInput}
+                        onChange={(e) => setVcNameInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && vcNameInput.trim()) {
+                            renameVirtualCopyItem(item.path, vcNameInput);
+                            setEditingVcName(false);
+                          }
+                          if (e.key === 'Escape') setEditingVcName(false);
+                        }}
+                        autoFocus
+                      />
+                      <button
+                        className="btn btn-primary"
+                        style={{ padding: '2px 7px' }}
+                        onClick={() => {
+                          renameVirtualCopyItem(item.path, vcNameInput);
+                          setEditingVcName(false);
+                        }}
+                      >
+                        <Check size={11} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <button
+                        className="btn"
+                        style={{ flex: 1, justifyContent: 'center', padding: '3px 7px', fontSize: 10.5 }}
+                        onClick={() => {
+                          setVcNameInput(item.copyName || '');
+                          setEditingVcName(true);
+                        }}
+                      >
+                        <Pencil size={11} /> Rename Copy
+                      </button>
+                      <button
+                        className="btn"
+                        style={{ padding: '3px 8px', fontSize: 10.5, color: 'var(--danger)' }}
+                        onClick={() => deleteVirtualCopyItem(item.path)}
+                        title="Delete only this virtual copy sidecar (original file stays untouched)"
+                      >
+                        <Trash2 size={11} /> Delete Copy
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <Accordion title="Culling & Sidecar Tags" defaultOpen>

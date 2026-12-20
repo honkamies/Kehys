@@ -140,6 +140,7 @@ export interface EditRecipe {
   flag: FlagState;
   colorLabel: ColorLabel;
   tags: string[];
+  copyName?: string | null;
 
   // Basic Tone & Color
   temperature: number; // -100..100
@@ -206,9 +207,13 @@ export interface EditRecipe {
 
 export interface MediaItem {
   path: string;
+  sourcePath: string;
   name: string;
   ext: string;
   isRaw: boolean;
+  isVirtualCopy: boolean;
+  virtualCopyId?: string | null;
+  copyName?: string | null;
   sizeBytes: number;
   modifiedMs: number;
   width: number;

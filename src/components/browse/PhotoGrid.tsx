@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
-import { Cpu, Flag, Search, SlidersHorizontal, Star, XCircle } from 'lucide-react';
+import { CopyPlus, Cpu, Flag, Search, SlidersHorizontal, Star, XCircle } from 'lucide-react';
 import { buildMediaUrl } from '../../api/tauri';
 import { useAppStore } from '../../store/appStore';
 import type { ColorLabel, MediaItem } from '../../types/edit';
@@ -31,6 +31,7 @@ export const PhotoGrid: React.FC = () => {
     sortBy,
     selectPhoto,
     openInDevelop,
+    createVirtualCopyForActive,
     setThumbSize,
     setFilter,
   } = useAppStore();
@@ -288,11 +289,35 @@ export const PhotoGrid: React.FC = () => {
                       left: 5,
                       display: 'flex',
                       gap: 4,
+                      flexWrap: 'wrap',
                     }}
                   >
                     {item.isRaw && <span className="badge badge-raw">{item.ext}</span>}
-                    {item.hasSidecar && <span className="badge badge-edited">EDITED</span>}
+                    {item.isVirtualCopy && (
+                      <span className="badge badge-vc" title={`Virtual Copy: ${item.copyName || 'Copy'}`}>
+                        VC • {item.copyName || 'Copy'}
+                      </span>
+                    )}
+                    {!item.isVirtualCopy && item.hasSidecar && (
+                      <span className="badge badge-edited">EDITED</span>
+                    )}
                   </div>
+                  {item.isVirtualCopy && (
+                    <div
+                      className="vc-corner-fold"
+                      title={`Virtual Copy (${item.copyName || 'Copy'}) — shares original file on disk`}
+                    />
+                  )}
+                  <button
+                    className="photo-card-vc-btn"
+                    title="Create Virtual Copy (Ctrl+' or Ctrl+Shift+D)"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      createVirtualCopyForActive(item.path);
+                    }}
+                  >
+                    <CopyPlus size={11} />
+                  </button>
                   {item.flag !== 'none' && (
                     <div
                       style={{
@@ -317,9 +342,18 @@ export const PhotoGrid: React.FC = () => {
                       textOverflow: 'ellipsis',
                       color: 'var(--text-1)',
                     }}
-                    title={item.name}
+                    title={item.isVirtualCopy ? `${item.name} (${item.copyName || 'Copy'})` : item.name}
                   >
-                    {item.name}
+                    {item.isVirtualCopy ? (
+                      <>
+                        <span>{item.name}</span>
+                        <span style={{ color: 'var(--accent)', marginLeft: 4, fontSize: 10 }}>
+                          [{item.copyName || 'Copy'}]
+                        </span>
+                      </>
+                    ) : (
+                      item.name
+                    )}
                   </div>
                   <div
                     style={{

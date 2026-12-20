@@ -3,12 +3,15 @@ import { create } from 'zustand';
 import {
   cancelFolderThumbs,
   countFolderItems,
+  createVirtualCopy,
+  deleteVirtualCopy,
   getQuickRoots,
   listAiModels,
   listPresetFolders,
   listUserPresets,
   loadRecipe,
   readPhotoExif,
+  renameVirtualCopy,
   resetRecipe,
   saveRecipe,
   scanFolder,
@@ -137,6 +140,9 @@ interface AppState {
   openInDevelop: (path: string) => Promise<void>;
   stepPhoto: (delta: number) => Promise<void>;
   jumpPhotoEdge: (edge: 'first' | 'last') => Promise<void>;
+  createVirtualCopyForActive: (sourcePath?: string, customName?: string) => Promise<void>;
+  renameVirtualCopyItem: (virtualPath: string, newName: string) => Promise<void>;
+  deleteVirtualCopyItem: (virtualPath: string) => Promise<void>;
   applyPresetToSelected: (patch: Partial<EditRecipe>, label: string, resetBeforeApply?: boolean) => Promise<void>;
   refreshUserPresets: () => Promise<void>;
   setHoverPresetPreview: (
@@ -289,7 +295,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const updates = new Map(payload.items.map((it) => [it.path, it]));
         set((s) => ({
           mediaItems: s.mediaItems.map((m) => {
-            const u = updates.get(m.path);
+            const u = updates.get(m.path) ?? updates.get(m.sourcePath);
             if (!u) return m;
             return {
               ...m,
@@ -396,7 +402,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       const prevActive = get().activePath;
       const keepActive = items.find((i) => i.path === prevActive)?.path ?? items[0]?.path ?? null;
 
-      const missing = items.filter((i) => !i.thumbReady).map((i) => i.path);
+      const missing = items
+        .filter((i) => !i.thumbReady && !i.isVirtualCopy)
+        .map((i) => i.path);
       const cachedCount = items.length - missing.length;
 
       set((s) => ({
@@ -526,6 +534,107 @@ export const useAppStore = create<AppState>((set, get) => ({
     const target = edge === 'first' ? mediaItems[0] : mediaItems[mediaItems.length - 1];
     if (target && target.path !== activePath) {
       await get().selectPhoto(target.path, false, false);
+    }
+  },
+
+  createVirtualCopyForActive: async (overridePath, customName) => {
+    const { activePath, mediaItems, recipe } = get();
+    const targetPath = overridePath ?? activePath;
+    if (!targetPath) return;
+
+    // Flush any pending unsaved recipe edits to disk before cloning so the copy inherits exact latest edits
+    if (targetPath === activePath && saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      await saveRecipe(targetPath, recipe).catch(() => {});
+    }
+
+    try {
+      const newItem = await createVirtualCopy(targetPath, customName, 420);
+      const srcIdx = mediaItems.findIndex((m) => m.path === targetPath);
+      // Inherit cached EXIF & dimensions from source item immediately
+      const srcItem = srcIdx >= 0 ? mediaItems[srcIdx] : null;
+      if (srcItem) {
+        newItem.width = srcItem.width;
+        newItem.height = srcItem.height;
+        newItem.exif = srcItem.exif;
+        newItem.thumbReady = srcItem.thumbReady;
+      }
+
+      // Insert right after the source photo (and any existing virtual copies of it)
+      const nextItems = [...mediaItems];
+      if (srcIdx >= 0) {
+        let insertAt = srcIdx + 1;
+        while (
+          insertAt < nextItems.length &&
+          nextItems[insertAt].sourcePath === newItem.sourcePath
+        ) {
+          insertAt++;
+        }
+        nextItems.splice(insertAt, 0, newItem);
+      } else {
+        nextItems.push(newItem);
+      }
+
+      const vcRecipe = await loadRecipe(newItem.path);
+      set({
+        mediaItems: nextItems,
+        activePath: newItem.path,
+        selectedPaths: [newItem.path],
+        recipe: vcRecipe,
+        history: [],
+        future: [],
+        hoverPresetPreview: null,
+        statusMessage: `Created Virtual Copy "${newItem.copyName}" (0 bytes duplicated — sidecar only).`,
+      });
+    } catch (err) {
+      set({ statusMessage: `Create Virtual Copy failed: ${String(err)}` });
+    }
+  },
+
+  renameVirtualCopyItem: async (virtualPath, newName) => {
+    try {
+      const updated = await renameVirtualCopy(virtualPath, newName);
+      const label = updated.copyName || newName.trim() || 'Copy';
+      set((s) => ({
+        mediaItems: s.mediaItems.map((m) =>
+          m.path === virtualPath ? { ...m, copyName: label } : m
+        ),
+        recipe: s.activePath === virtualPath ? { ...s.recipe, copyName: label } : s.recipe,
+        statusMessage: `Renamed Virtual Copy to "${label}".`,
+      }));
+    } catch (err) {
+      set({ statusMessage: `Rename Virtual Copy failed: ${String(err)}` });
+    }
+  },
+
+  deleteVirtualCopyItem: async (virtualPath) => {
+    try {
+      await deleteVirtualCopy(virtualPath);
+      const { mediaItems, activePath, selectedPaths } = get();
+      const idx = mediaItems.findIndex((m) => m.path === virtualPath);
+      const nextItems = mediaItems.filter((m) => m.path !== virtualPath);
+      const nextSel = selectedPaths.filter((p) => p !== virtualPath);
+      let nextActive = activePath;
+      if (activePath === virtualPath) {
+        const fallback = nextItems[Math.max(0, idx - 1)] ?? nextItems[0] ?? null;
+        nextActive = fallback ? fallback.path : null;
+      }
+
+      set({
+        mediaItems: nextItems,
+        selectedPaths: nextSel.length ? nextSel : nextActive ? [nextActive] : [],
+        activePath: nextActive,
+        hoverPresetPreview: null,
+        statusMessage: 'Deleted Virtual Copy (original photo file untouched).',
+      });
+
+      if (nextActive && nextActive !== activePath) {
+        const loaded = await loadRecipe(nextActive);
+        set({ recipe: loaded, history: [], future: [] });
+      }
+    } catch (err) {
+      set({ statusMessage: `Delete Virtual Copy failed: ${String(err)}` });
     }
   },
 

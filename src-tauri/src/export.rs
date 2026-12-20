@@ -62,7 +62,10 @@ fn resolve_output_path(
     cfg: &ExportConfig,
     seq: usize,
     camera: &str,
+    copy_suffix: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
+    let (real_path, _) = crate::sidecar::split_virtual_path(src_path);
+    let src_path = real_path.as_path();
     let base_dir = if cfg.output_dir.trim().is_empty() {
         src_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
     } else {
@@ -91,11 +94,24 @@ fn resolve_output_path(
         cfg.naming_template.trim()
     };
 
-    let stem = template
+    let mut stem = template
         .replace("{orig}", orig)
         .replace("{date}", &date)
         .replace("{seq}", &format!("{:04}", seq))
         .replace("{camera}", if cam_clean.is_empty() { "camera" } else { &cam_clean });
+
+    if let Some(suffix) = copy_suffix {
+        let clean_sfx: String = suffix
+            .trim()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let clean_sfx = clean_sfx.trim_matches('_');
+        if !clean_sfx.is_empty() {
+            stem.push('_');
+            stem.push_str(clean_sfx);
+        }
+    }
 
     let ext = format_extension(&cfg.format);
     let mut candidate = target_dir.join(format!("{}.{}", stem, ext));
@@ -280,11 +296,22 @@ pub fn export_single_photo(
     seq: usize,
 ) -> Result<Option<PathBuf>, String> {
     let (exif, _) = read_exif_summary(photo_path);
-    let Some(out_path) = resolve_output_path(photo_path, cfg, seq, &exif.camera)? else {
+    let recipe = load_recipe(photo_path);
+    let (_, vc_id) = crate::sidecar::split_virtual_path(photo_path);
+    let copy_suffix = vc_id.as_ref().map(|id| {
+        recipe
+            .copy_name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("Copy_{}", id))
+    });
+    let Some(out_path) =
+        resolve_output_path(photo_path, cfg, seq, &exif.camera, copy_suffix.as_deref())?
+    else {
         return Ok(None);
     };
 
-    let recipe = load_recipe(photo_path);
     let (w, h, rgb) = render_full_pipeline(photo_path, &recipe)?;
     let (tw, th) = compute_target_size(w, h, &cfg.resize_mode, cfg.resize_value);
 

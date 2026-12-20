@@ -115,6 +115,8 @@ pub fn parse_exif_from_bytes(buf: &[u8]) -> (ExifSummary, (u32, u32), u32) {
 }
 
 pub fn read_exif_summary(path: &Path) -> (ExifSummary, (u32, u32)) {
+    let (real_path, _) = crate::sidecar::split_virtual_path(path);
+    let path = real_path.as_path();
     let mut summary = ExifSummary::default();
     let mut dims = (0u32, 0u32);
 
@@ -337,6 +339,8 @@ pub fn decode_raw_developed(path: &Path) -> Result<DynamicImage, String> {
 
 /// Decode any supported image (RAW or standard) at full native resolution.
 pub fn decode_image_full(path: &Path) -> Result<DynamicImage, String> {
+    let (real_path, _) = crate::sidecar::split_virtual_path(path);
+    let path = real_path.as_path();
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -366,6 +370,8 @@ pub fn ensure_thumbnail_and_exif(
     path: &Path,
     max_dim: u32,
 ) -> Result<(ExifSummary, (u32, u32)), String> {
+    let (real_path, _) = crate::sidecar::split_virtual_path(path);
+    let path = real_path.as_path();
     let clamped = max_dim.clamp(128, 1024);
     let key = file_cache_key(path, &format!("thumb_{}", clamped));
     let thumb_dir = cache_root_dir().join("thumbs");
@@ -425,6 +431,8 @@ pub fn ensure_thumbnail_and_exif(
 
 /// Returns JPEG bytes for a Browse thumbnail (serves directly from disk cache when built by batched worker).
 pub fn get_thumbnail_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> {
+    let (real_path, _) = crate::sidecar::split_virtual_path(path);
+    let path = real_path.as_path();
     let clamped = max_dim.clamp(128, 1024);
     let key = file_cache_key(path, &format!("thumb_{}", clamped));
     let thumb_dir = cache_root_dir().join("thumbs");
@@ -442,6 +450,8 @@ pub fn get_thumbnail_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> 
 
 /// Returns high-quality JPEG (quality 96) up to `max_dim` (default 2048px) for the Develop WebGL2 viewport.
 pub fn get_develop_preview_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> {
+    let (real_path, _) = crate::sidecar::split_virtual_path(path);
+    let path = real_path.as_path();
     let clamped = max_dim.clamp(512, 3200);
     let key = file_cache_key(path, &format!("dev_{}", clamped));
 

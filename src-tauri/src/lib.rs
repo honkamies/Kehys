@@ -15,8 +15,8 @@ use crate::ai_mask::generate_ai_mask;
 use crate::denoise::get_or_compute_ai_denoise_preview;
 use crate::export::{cancel_export, run_batch_export, ExportConfig};
 use crate::fs_browser::{
-    count_folder_media_batch, get_quick_roots, list_subfolders, scan_folder_media, ExifSummary,
-    FolderNode, MediaItem,
+    build_media_item_for_virtual_copy, count_folder_media_batch, get_quick_roots, list_subfolders,
+    scan_folder_media, ExifSummary, FolderNode, MediaItem,
 };
 use crate::logger::{init_logging, log_error, log_file_path, logs_dir, read_recent_logs};
 use crate::media::{get_develop_preview_jpeg, get_thumbnail_jpeg, read_exif_summary};
@@ -30,7 +30,10 @@ use crate::presets::{
     presets_root_dir, rename_preset_folder, save_user_preset, UserPreset,
 };
 use crate::recipe::{EditRecipe, SamPoint};
-use crate::sidecar::{delete_sidecar, load_mask_png, load_recipe, save_recipe};
+use crate::sidecar::{
+    create_virtual_copy, delete_sidecar, delete_virtual_copy, load_mask_png, load_recipe,
+    rename_virtual_copy, save_recipe,
+};
 use crate::thumb_worker::{cancel_active_thumb_job, start_folder_thumb_job};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -173,8 +176,37 @@ fn cmd_move_preset_to_folder(
 
 #[tauri::command]
 fn cmd_reset_recipe(path: String) -> Result<EditRecipe, String> {
+    let (_, vc_id) = crate::sidecar::split_virtual_path(Path::new(&path));
+    if let Some(id) = vc_id {
+        // Keep the virtual copy sidecar alive with its copyName, just reset all edit sliders to default!
+        let existing = load_recipe(Path::new(&path));
+        let mut fresh = EditRecipe::default();
+        fresh.copy_name = existing.copy_name.or_else(|| Some(format!("Copy {}", id)));
+        save_recipe(Path::new(&path), &fresh)?;
+        return Ok(fresh);
+    }
     delete_sidecar(Path::new(&path))?;
     Ok(EditRecipe::default())
+}
+
+#[tauri::command]
+fn cmd_create_virtual_copy(
+    source_path: String,
+    copy_name: Option<String>,
+    thumb_size: Option<u32>,
+) -> Result<MediaItem, String> {
+    let (vpath, _, _, _) = create_virtual_copy(Path::new(&source_path), copy_name.as_deref())?;
+    build_media_item_for_virtual_copy(&vpath, thumb_size.unwrap_or(420))
+}
+
+#[tauri::command]
+fn cmd_rename_virtual_copy(virtual_path: String, new_name: String) -> Result<EditRecipe, String> {
+    rename_virtual_copy(Path::new(&virtual_path), &new_name)
+}
+
+#[tauri::command]
+fn cmd_delete_virtual_copy(virtual_path: String) -> Result<(), String> {
+    delete_virtual_copy(Path::new(&virtual_path))
 }
 
 #[tauri::command]
@@ -496,6 +528,9 @@ pub fn run() {
             cmd_load_recipe,
             cmd_save_recipe,
             cmd_reset_recipe,
+            cmd_create_virtual_copy,
+            cmd_rename_virtual_copy,
+            cmd_delete_virtual_copy,
             cmd_list_user_presets,
             cmd_save_user_preset,
             cmd_delete_user_preset,

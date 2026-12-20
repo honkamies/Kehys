@@ -282,6 +282,8 @@ pub struct EditRecipe {
     pub color_label: ColorLabel,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub copy_name: Option<String>,
 
     #[serde(default)]
     pub temperature: f32,
@@ -387,6 +389,7 @@ impl Default for EditRecipe {
             flag: FlagState::None,
             color_label: ColorLabel::None,
             tags: Vec::new(),
+            copy_name: None,
             temperature: 0.0,
             tint: 0.0,
             exposure: 0.0,

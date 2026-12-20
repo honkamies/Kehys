@@ -1,6 +1,8 @@
 use crate::media::{is_raw_extension, is_supported_image, thumb_cache_exists};
 use crate::recipe::{ColorLabel, FlagState};
-use crate::sidecar::{has_sidecar, load_recipe};
+use crate::sidecar::{
+    has_sidecar, load_recipe, make_virtual_path, parse_virtual_sidecar_filename, split_virtual_path,
+};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -33,9 +35,13 @@ pub struct ExifSummary {
 #[serde(rename_all = "camelCase")]
 pub struct MediaItem {
     pub path: String,
+    pub source_path: String,
     pub name: String,
     pub ext: String,
     pub is_raw: bool,
+    pub is_virtual_copy: bool,
+    pub virtual_copy_id: Option<String>,
+    pub copy_name: Option<String>,
     pub size_bytes: u64,
     pub modified_ms: u64,
     pub width: u32,
@@ -241,33 +247,96 @@ pub fn count_folder_media_batch(folders: &[String]) -> HashMap<String, usize> {
         .collect()
 }
 
+/// Builds a `MediaItem` for a newly created virtual copy so the UI can insert it immediately without rescanning.
+pub fn build_media_item_for_virtual_copy(
+    virtual_path: &str,
+    thumb_size: u32,
+) -> Result<MediaItem, String> {
+    let (real_path, vc_id) = split_virtual_path(Path::new(virtual_path));
+    let copy_id = vc_id.ok_or_else(|| "Expected a virtual copy path".to_string())?;
+    let meta = fs::metadata(&real_path).map_err(|e| format!("Cannot read photo metadata: {}", e))?;
+    let name = real_path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "photo".to_string());
+    let ext = real_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let is_raw = is_raw_extension(&ext);
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let recipe = load_recipe(Path::new(virtual_path));
+    let copy_name = recipe
+        .copy_name
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("Copy {}", copy_id));
+    let thumb_ready = thumb_cache_exists(&real_path, thumb_size, meta.len(), modified_ms / 1000);
+
+    Ok(MediaItem {
+        path: virtual_path.to_string(),
+        source_path: real_path.to_string_lossy().to_string(),
+        name,
+        ext: ext.to_uppercase(),
+        is_raw,
+        is_virtual_copy: true,
+        virtual_copy_id: Some(copy_id),
+        copy_name: Some(copy_name),
+        size_bytes: meta.len(),
+        modified_ms,
+        width: 0,
+        height: 0,
+        has_sidecar: true,
+        thumb_ready,
+        rating: recipe.rating,
+        flag: recipe.flag,
+        color_label: recipe.color_label,
+        exif: ExifSummary::default(),
+    })
+}
+
 /// Ultra-fast non-recursive folder scan:
 /// ONLY lists direct files in `folder` (never dives into subfolders, never opens RAW pixel data).
-/// Returns in ~5-15ms even for folders with 500+ RAW files; thumbnails & EXIF populate via batched worker.
+/// Automatically discovers zero-duplication Virtual Copies (`*.vc_<id>.kehys.json`) right alongside each photo.
 pub fn scan_folder_media(folder: &str, thumb_size: u32) -> Result<Vec<MediaItem>, String> {
     let path = Path::new(folder);
     if !path.is_dir() {
         return Err(format!("Not a directory: {}", folder));
     }
 
-    let entries: Vec<PathBuf> = fs::read_dir(path)
+    let mut image_entries: Vec<PathBuf> = Vec::new();
+    let mut vc_map: HashMap<String, Vec<String>> = HashMap::new();
+
+    for e in fs::read_dir(path)
         .map_err(|e| format!("Cannot read {}: {}", folder, e))?
         .flatten()
-        .filter_map(|e| {
-            let ft = e.file_type().ok()?;
-            if !ft.is_file() {
-                return None;
+    {
+        let Ok(ft) = e.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let p = e.path();
+        if is_supported_image(&p) {
+            image_entries.push(p);
+        } else if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+            if let Some((base_name, copy_id)) = parse_virtual_sidecar_filename(fname) {
+                vc_map
+                    .entry(base_name.to_lowercase())
+                    .or_default()
+                    .push(copy_id);
             }
-            let p = e.path();
-            if is_supported_image(&p) {
-                Some(p)
-            } else {
-                None
-            }
-        })
-        .collect();
+        }
+    }
 
-    let mut items: Vec<MediaItem> = entries
+    let mut groups: Vec<(String, Vec<MediaItem>)> = image_entries
         .par_iter()
         .filter_map(|p| {
             let meta = fs::metadata(p).ok()?;
@@ -293,12 +362,17 @@ pub fn scan_folder_media(folder: &str, thumb_size: u32) -> Result<Vec<MediaItem>
             };
 
             let thumb_ready = thumb_cache_exists(p, thumb_size, meta.len(), modified_ms / 1000);
+            let real_str = p.to_string_lossy().to_string();
 
-            Some(MediaItem {
-                path: p.to_string_lossy().to_string(),
-                name,
+            let mut bucket = vec![MediaItem {
+                path: real_str.clone(),
+                source_path: real_str.clone(),
+                name: name.clone(),
                 ext: ext.to_uppercase(),
                 is_raw,
+                is_virtual_copy: false,
+                virtual_copy_id: None,
+                copy_name: None,
                 size_bytes: meta.len(),
                 modified_ms,
                 width: 0,
@@ -309,11 +383,55 @@ pub fn scan_folder_media(folder: &str, thumb_size: u32) -> Result<Vec<MediaItem>
                 flag: recipe.flag,
                 color_label: recipe.color_label,
                 exif: ExifSummary::default(),
-            })
+            }];
+
+            if let Some(copy_ids) = vc_map.get(&name.to_lowercase()) {
+                let mut sorted_ids = copy_ids.clone();
+                sorted_ids.sort_by(|a, b| {
+                    let an = a.parse::<u32>().ok();
+                    let bn = b.parse::<u32>().ok();
+                    match (an, bn) {
+                        (Some(x), Some(y)) => x.cmp(&y),
+                        _ => a.cmp(b),
+                    }
+                });
+                for cid in sorted_ids {
+                    let vpath = make_virtual_path(p, &cid);
+                    let vc_recipe = load_recipe(Path::new(&vpath));
+                    let cname = vc_recipe
+                        .copy_name
+                        .clone()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| format!("Copy {}", cid));
+                    bucket.push(MediaItem {
+                        path: vpath,
+                        source_path: real_str.clone(),
+                        name: name.clone(),
+                        ext: ext.to_uppercase(),
+                        is_raw,
+                        is_virtual_copy: true,
+                        virtual_copy_id: Some(cid),
+                        copy_name: Some(cname),
+                        size_bytes: meta.len(),
+                        modified_ms,
+                        width: 0,
+                        height: 0,
+                        has_sidecar: true,
+                        thumb_ready,
+                        rating: vc_recipe.rating,
+                        flag: vc_recipe.flag,
+                        color_label: vc_recipe.color_label,
+                        exif: ExifSummary::default(),
+                    });
+                }
+            }
+
+            Some((name.to_lowercase(), bucket))
         })
         .collect();
 
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    groups.sort_by(|a, b| a.0.cmp(&b.0));
+    let items: Vec<MediaItem> = groups.into_iter().flat_map(|(_, b)| b).collect();
     Ok(items)
 }
 

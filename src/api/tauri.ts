@@ -24,9 +24,11 @@ function isDemoMode(): boolean {
 const DEMO_ITEMS: MediaItem[] = [
   {
     path: '/demo/lapland.jpg',
+    sourcePath: '/demo/lapland.jpg',
     name: 'DSC04821_Lapland_Aurora.ARW',
     ext: 'ARW',
     isRaw: true,
+    isVirtualCopy: false,
     sizeBytes: 64_200_000,
     modifiedMs: Date.now() - 86400_000,
     width: 9504,
@@ -48,9 +50,11 @@ const DEMO_ITEMS: MediaItem[] = [
   },
   {
     path: '/demo/ruska.jpg',
+    sourcePath: '/demo/ruska.jpg',
     name: 'IMG_9104_Ruska_Morning.CR3',
     ext: 'CR3',
     isRaw: true,
+    isVirtualCopy: false,
     sizeBytes: 49_800_000,
     modifiedMs: Date.now() - 172800_000,
     width: 8192,
@@ -72,9 +76,11 @@ const DEMO_ITEMS: MediaItem[] = [
   },
   {
     path: '/demo/fox.jpg',
+    sourcePath: '/demo/fox.jpg',
     name: 'Z8A_2041_Arctic_Fox.NEF',
     ext: 'NEF',
     isRaw: true,
+    isVirtualCopy: false,
     sizeBytes: 54_100_000,
     modifiedMs: Date.now() - 259200_000,
     width: 8256,
@@ -96,9 +102,11 @@ const DEMO_ITEMS: MediaItem[] = [
   },
   {
     path: '/demo/helsinki.jpg',
+    sourcePath: '/demo/helsinki.jpg',
     name: 'DSCF7712_Helsinki_Harbor.RAF',
     ext: 'RAF',
     isRaw: true,
+    isVirtualCopy: false,
     sizeBytes: 42_500_000,
     modifiedMs: Date.now() - 345600_000,
     width: 7728,
@@ -283,6 +291,29 @@ export async function saveRecipe(path: string, recipe: EditRecipe): Promise<void
 export async function resetRecipe(path: string): Promise<EditRecipe> {
   if (isDemoMode()) return createDefaultRecipe();
   return invoke<EditRecipe>('cmd_reset_recipe', { path });
+}
+
+export async function createVirtualCopy(
+  sourcePath: string,
+  copyName?: string,
+  thumbSize = 420
+): Promise<MediaItem> {
+  return invoke<MediaItem>('cmd_create_virtual_copy', {
+    sourcePath,
+    copyName: copyName || null,
+    thumbSize,
+  });
+}
+
+export async function renameVirtualCopy(
+  virtualPath: string,
+  newName: string
+): Promise<EditRecipe> {
+  return invoke<EditRecipe>('cmd_rename_virtual_copy', { virtualPath, newName });
+}
+
+export async function deleteVirtualCopy(virtualPath: string): Promise<void> {
+  return invoke<void>('cmd_delete_virtual_copy', { virtualPath });
 }
 
 export async function listUserPresets(): Promise<UserPreset[]> {

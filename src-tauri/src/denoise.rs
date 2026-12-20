@@ -133,6 +133,8 @@ pub fn classical_denoise_rgb(
 }
 
 fn ai_denoise_cache_path(photo_path: &Path, model_id: &str, max_dim: u32) -> PathBuf {
+    let (real_path, _) = crate::sidecar::split_virtual_path(photo_path);
+    let photo_path = real_path.as_path();
     let meta = fs::metadata(photo_path).ok();
     let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let mtime = meta

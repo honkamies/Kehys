@@ -6,9 +6,12 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.4` Collapsible Panels & Edge Nudge Handles!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.5` Zero-Overhead Virtual Copies!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.4` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.5` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.5`:**
+  - **Catalog-Free Zero-Duplication Virtual Copies (`sidecar.rs`, `fs_browser.rs`, `media.rs`, `denoise.rs`, `export.rs`):** Create unlimited independent versions of any RAW/JPEG photo stored as tiny `<photo>.vc_<N>.kehys.json` sidecar files (~2 KB each, 0 bytes of duplicated image data!). Each Virtual Copy has its own edits, crop, masks, rating, flag, color label, and custom copy name (e.g. `Copy 1`, `B&W Print`), shares the underlying file's preview & AI denoise cache, exports with automatic copy-name suffixing, and can be safely deleted without touching the master photo.
+  - **Virtual Copy UI & Shortcuts (`PhotoGrid.tsx`, `BrowseInspector.tsx`, `DevelopViewport.tsx`, `App.tsx`):** Create via `Ctrl+'` or `Ctrl+Shift+D`, hover button on any Browse card, Browse Inspector, or Develop under-image toolbar; Lightroom-style upturned page corner + amber `VC` badge in Browse grid and Develop filmstrip; inline Rename & safe Delete Copy controls.
 - **Completed in `v0.2.4`:**
   - **Collapsible Presets & Develop Panels with Tactile Edge Nudge Handles (`DevelopPresetsSidebar.tsx`, `DevelopRightPanel.tsx`, `darkroom.css`):** Both Left Presets and Right Develop/Masks panels can be hidden via header buttons, subtle inner-edge nudge tabs, or keyboard shortcuts (`Tab` hides/restores both panels together; `F7` toggles Presets; `F8` toggles Develop/Masks). When hidden, sleek zero-layout-width floating nudge pills sit gently at the left/right edges so the image expands to full width and pops back with one click.
 - **Completed in `v0.2.3`:**
