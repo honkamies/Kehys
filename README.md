@@ -84,7 +84,7 @@ One-click downloads from public Hugging Face repositories with live MB/s progres
 ### 4. Full-Resolution Batch Export (Rust `f32` + `rayon`)
 - **Formats:** JPEG (custom quality 50–100), Lossless PNG, 8-bit TIFF, **16-bit Archival TIFF**, and WebP.
 - **Sizing & Delivery:** Full native resolution, Fit Long Edge, Fit Width/Height, or Percentage with **Lanczos3** resampling + Output Sharpening (Screen / Print).
-- **Batch Workflow:** Naming templates (`{orig}`, `{date}`, `{seq}`, `{camera}`), subfolder creation, conflict handling (`rename` / `overwrite` / `skip`), optional text watermark, live progress bar, and instant cancel.
+- **Batch Workflow & Export Presets:** Save, update, delete, import, and export custom **Export Presets** (`.kehys-export-preset.json`) alongside 5 built-in presets (Full-Res JPEG, Web 2048px, Social WebP, Print 16-bit TIFF, Lossless PNG), naming templates (`{orig}`, `{date}`, `{seq}`, `{camera}`), subfolder creation, conflict handling (`rename` / `overwrite` / `skip`), optional text watermark, live progress bar, and instant cancel.
 
 ---
 

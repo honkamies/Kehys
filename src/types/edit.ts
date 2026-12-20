@@ -280,6 +280,14 @@ export interface ExportConfig {
   watermarkSize: number;    // 12..96
 }
 
+export interface ExportPreset {
+  id: string;
+  name: string;
+  group: string;
+  createdAt: string;
+  config: ExportConfig;
+}
+
 export interface AiModelInfo {
   id: string;
   name: string;

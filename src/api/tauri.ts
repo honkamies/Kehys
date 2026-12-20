@@ -4,6 +4,7 @@ import {
   type AiModelInfo,
   type EditRecipe,
   type ExportConfig,
+  type ExportPreset,
   type FolderNode,
   type MediaItem,
   type UserPreset,
@@ -379,6 +380,30 @@ export async function movePresetToFolder(
   targetFolder: string
 ): Promise<UserPreset> {
   return invoke<UserPreset>('cmd_move_preset_to_folder', { presetId, targetFolder });
+}
+
+export async function listExportPresets(): Promise<ExportPreset[]> {
+  if (isDemoMode()) return [];
+  return invoke<ExportPreset[]>('cmd_list_export_presets');
+}
+
+export async function saveExportPreset(preset: ExportPreset): Promise<ExportPreset> {
+  if (isDemoMode()) return preset;
+  return invoke<ExportPreset>('cmd_save_export_preset', { preset });
+}
+
+export async function deleteExportPreset(id: string): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_delete_export_preset', { id });
+}
+
+export async function exportExportPreset(id: string, destPath: string): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_export_export_preset', { id, destPath });
+}
+
+export async function importExportPreset(srcPath: string): Promise<ExportPreset> {
+  return invoke<ExportPreset>('cmd_import_export_preset', { srcPath });
 }
 
 export async function listAiModels(): Promise<AiModelInfo[]> {

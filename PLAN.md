@@ -6,9 +6,11 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.8` Live AI Processing Animation & Progress!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.9` Export Presets!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.8` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.9` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.9`:**
+  - **Custom & Built-in Export Presets (`presets.rs`, `ExportModal.tsx`):** Lightroom-style two-column Export modal with disk-backed `.kehys-export-preset.json` presets (`%LOCALAPPDATA%/KehysRAW/export-presets/`), save/update/delete/import/export, optional fixed destination pinning, and 5 built-in starter profiles (Full-Res JPEG, Web 2048px, Social WebP, Print 16-bit TIFF, Lossless PNG).
 - **Completed in `v0.2.8`:**
   - **Live AI Denoise & AI Mask Progress Animation (`denoise.rs`, `DevelopViewport.tsx`, `DevelopRightPanel.tsx`, `darkroom.css`):** Streams real-time tile-by-tile `ai-denoise-progress` events from Rust SCUNet (stage, tile `X / N`, GPU/CPU backend badge, and exact percentage), displaying an animated amber scanner beam across the photo canvas, a frosted-glass AI processing card with spinning dual-ring loader + live progress bar, and an inline spinner + progress bar right inside the AI Noise Reduction card (including when pinned in ★ Favorites).
 - **Completed in `v0.2.7`:**

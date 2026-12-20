@@ -1,3 +1,4 @@
+use crate::export::ExportConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -252,6 +253,97 @@ pub fn import_user_preset(src_path: &Path) -> Result<UserPreset, String> {
     save_user_preset(preset)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPreset {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub created_at: String,
+    pub config: ExportConfig,
+}
+
+pub fn export_presets_root_dir() -> PathBuf {
+    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("KehysRAW").join("export-presets")
+}
+
+fn export_preset_file_path(id: &str) -> PathBuf {
+    export_presets_root_dir().join(format!("{}.kehys-export-preset.json", sanitize_id(id)))
+}
+
+pub fn list_export_presets() -> Vec<ExportPreset> {
+    let dir = export_presets_root_dir();
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if p.is_file() && fname.ends_with(".json") {
+                if let Ok(text) = fs::read_to_string(&p) {
+                    if let Ok(preset) = serde_json::from_str::<ExportPreset>(&text) {
+                        out.push(preset);
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        a.group
+            .to_lowercase()
+            .cmp(&b.group.to_lowercase())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    out
+}
+
+pub fn save_export_preset(mut preset: ExportPreset) -> Result<ExportPreset, String> {
+    let dir = export_presets_root_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("Cannot create export presets dir: {}", e))?;
+    preset.id = sanitize_id(&preset.id);
+    if preset.group.trim().is_empty() {
+        preset.group = "My Export Presets".to_string();
+    }
+    if preset.created_at.trim().is_empty() {
+        preset.created_at = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    }
+    let path = export_preset_file_path(&preset.id);
+    let json = serde_json::to_string_pretty(&preset).map_err(|e| e.to_string())?;
+    fs::write(&path, json).map_err(|e| format!("Failed saving export preset: {}", e))?;
+    Ok(preset)
+}
+
+pub fn delete_export_preset(id: &str) -> Result<(), String> {
+    let path = export_preset_file_path(id);
+    if path.is_file() {
+        fs::remove_file(&path).map_err(|e| format!("Failed deleting export preset: {}", e))?;
+    }
+    Ok(())
+}
+
+pub fn export_export_preset(id: &str, dest_path: &Path) -> Result<(), String> {
+    let src = export_preset_file_path(id);
+    if !src.is_file() {
+        return Err(format!("Export preset '{}' not found", id));
+    }
+    fs::copy(&src, dest_path).map_err(|e| format!("Failed exporting preset: {}", e))?;
+    Ok(())
+}
+
+pub fn import_export_preset(src_path: &Path) -> Result<ExportPreset, String> {
+    let text =
+        fs::read_to_string(src_path).map_err(|e| format!("Cannot read export preset: {}", e))?;
+    let mut preset: ExportPreset =
+        serde_json::from_str(&text).map_err(|e| format!("Invalid export preset JSON: {}", e))?;
+    if preset.id.trim().is_empty() {
+        preset.id = format!("exp_{}", chrono::Local::now().timestamp_millis());
+    }
+    save_export_preset(preset)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +414,46 @@ mod tests {
         );
 
         delete_user_preset(&id).unwrap();
+    }
+
+    #[test]
+    fn test_export_preset_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("kehys_exp_preset_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let id = format!("test_exp_{}", std::process::id());
+        let ep = ExportPreset {
+            id: id.clone(),
+            name: "Web 2048px".to_string(),
+            group: "My Export Presets".to_string(),
+            created_at: "".to_string(),
+            config: ExportConfig {
+                output_dir: "".to_string(),
+                subfolder: "Web".to_string(),
+                naming_template: "{orig}_web".to_string(),
+                conflict_mode: "rename".to_string(),
+                format: "jpeg".to_string(),
+                quality: 86,
+                resize_mode: "long_edge".to_string(),
+                resize_value: 2048,
+                output_sharpen: "screen".to_string(),
+                color_space: "srgb".to_string(),
+                keep_metadata: true,
+                watermark_text: "© Studio".to_string(),
+                watermark_position: "bottom_right".to_string(),
+                watermark_opacity: 60.0,
+                watermark_size: 28,
+            },
+        };
+        let saved = save_export_preset(ep).unwrap();
+        assert!(list_export_presets().iter().any(|x| x.id == saved.id));
+
+        let dest = tmp.join("web.kehys-export-preset.json");
+        export_export_preset(&saved.id, &dest).unwrap();
+        let imported = import_export_preset(&dest).unwrap();
+        assert_eq!(imported.config.resize_value, 2048);
+        assert_eq!(imported.config.quality, 86);
+
+        delete_export_preset(&saved.id).unwrap();
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

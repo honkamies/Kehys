@@ -29,9 +29,11 @@ use crate::models::{
     model_registry, models_root_dir, set_ai_backend, AiModelInfo,
 };
 use crate::presets::{
-    create_preset_folder, delete_preset_folder, delete_user_preset, export_user_preset,
-    import_user_preset, list_preset_folders, list_user_presets, move_preset_to_folder,
-    presets_root_dir, rename_preset_folder, save_user_preset, UserPreset,
+    create_preset_folder, delete_export_preset, delete_preset_folder, delete_user_preset,
+    export_export_preset, export_user_preset, import_export_preset, import_user_preset,
+    list_export_presets, list_preset_folders, list_user_presets, move_preset_to_folder,
+    presets_root_dir, rename_preset_folder, save_export_preset, save_user_preset, ExportPreset,
+    UserPreset,
 };
 use crate::recipe::{EditRecipe, SamPoint};
 use crate::sidecar::{
@@ -188,6 +190,31 @@ fn cmd_move_preset_to_folder(
     target_folder: String,
 ) -> Result<UserPreset, String> {
     move_preset_to_folder(&preset_id, &target_folder)
+}
+
+#[tauri::command]
+fn cmd_list_export_presets() -> Vec<ExportPreset> {
+    list_export_presets()
+}
+
+#[tauri::command]
+fn cmd_save_export_preset(preset: ExportPreset) -> Result<ExportPreset, String> {
+    save_export_preset(preset)
+}
+
+#[tauri::command]
+fn cmd_delete_export_preset(id: String) -> Result<(), String> {
+    delete_export_preset(&id)
+}
+
+#[tauri::command]
+fn cmd_export_export_preset(id: String, dest_path: String) -> Result<(), String> {
+    export_export_preset(&id, Path::new(&dest_path))
+}
+
+#[tauri::command]
+fn cmd_import_export_preset(src_path: String) -> Result<ExportPreset, String> {
+    import_export_preset(Path::new(&src_path))
 }
 
 #[tauri::command]
@@ -566,6 +593,11 @@ pub fn run() {
             cmd_rename_preset_folder,
             cmd_delete_preset_folder,
             cmd_move_preset_to_folder,
+            cmd_list_export_presets,
+            cmd_save_export_preset,
+            cmd_delete_export_preset,
+            cmd_export_export_preset,
+            cmd_import_export_preset,
             cmd_list_ai_models,
             cmd_download_ai_model,
             cmd_cancel_ai_model_download,
