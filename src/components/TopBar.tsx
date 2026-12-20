@@ -1,16 +1,21 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   ClipboardCopy,
   ClipboardPaste,
+  Compass,
   Cpu,
   Download,
+  FolderOpen,
   Grid2x2,
+  HelpCircle,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Sliders,
   Undo2,
 } from 'lucide-react';
+import { openLogsFolder } from '../api/tauri';
 import { useAppStore } from '../store/appStore';
 
 export const TopBar: React.FC = () => {
@@ -34,7 +39,22 @@ export const TopBar: React.FC = () => {
     setAiModelsModalOpen,
     setExportModalOpen,
     setUpdateModalOpen,
+    setTourOpen,
   } = useAppStore();
+
+  const [helpMenuOpen, setHelpMenuOpen] = useState(false);
+  const helpRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!helpMenuOpen) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (helpRef.current && !helpRef.current.contains(e.target as Node)) {
+        setHelpMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onClickOutside);
+    return () => window.removeEventListener('mousedown', onClickOutside);
+  }, [helpMenuOpen]);
 
   const installedCount = aiModels.filter((m) => m.installed).length;
 
@@ -71,7 +91,7 @@ export const TopBar: React.FC = () => {
         </span>
       </div>
 
-      <nav className="module-tabs">
+      <nav className="module-tabs" data-tour="module-tabs">
         <button
           className={`module-tab ${module === 'browse' ? 'active' : ''}`}
           onClick={() => setModule('browse')}
@@ -148,6 +168,7 @@ export const TopBar: React.FC = () => {
 
         <button
           className="btn"
+          data-tour="ai-models-btn"
           onClick={() => setAiModelsModalOpen(true)}
           title="Manage Free Local AI Denoise & Masking Models (ONNX)"
         >
@@ -157,6 +178,7 @@ export const TopBar: React.FC = () => {
 
         <button
           className="btn btn-primary"
+          data-tour="export-btn"
           onClick={() => setExportModalOpen(true)}
           disabled={selectedPaths.length === 0}
           title="Export Selected Photos (Ctrl+E)"
@@ -164,6 +186,53 @@ export const TopBar: React.FC = () => {
           <Download size={13} />
           Export {selectedPaths.length > 1 ? `(${selectedPaths.length})` : ''}
         </button>
+
+        {/* Help & First-Run Guided Tour Menu */}
+        <div ref={helpRef} style={{ position: 'relative' }}>
+          <button
+            className={`btn btn-icon btn-ghost ${helpMenuOpen ? 'btn-active' : ''}`}
+            data-tour="help-menu-btn"
+            onClick={() => setHelpMenuOpen(!helpMenuOpen)}
+            title="Help, Guided Tour & Updates"
+          >
+            <HelpCircle size={14} />
+          </button>
+
+          {helpMenuOpen && (
+            <div className="topbar-dropdown-menu">
+              <button
+                className="topbar-dropdown-item"
+                onClick={() => {
+                  setHelpMenuOpen(false);
+                  setTourOpen(true);
+                }}
+              >
+                <Compass size={13} style={{ color: 'var(--accent)' }} />
+                <span>Start Guided Tour</span>
+              </button>
+              <button
+                className="topbar-dropdown-item"
+                onClick={() => {
+                  setHelpMenuOpen(false);
+                  setUpdateModalOpen(true);
+                }}
+              >
+                <RefreshCw size={13} style={{ color: 'var(--accent)' }} />
+                <span>Check for App Updates</span>
+              </button>
+              <button
+                className="topbar-dropdown-item"
+                onClick={() => {
+                  setHelpMenuOpen(false);
+                  openLogsFolder().catch(() => {});
+                }}
+              >
+                <FolderOpen size={13} style={{ color: 'var(--text-2)' }} />
+                <span>Open Diagnostic Logs</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

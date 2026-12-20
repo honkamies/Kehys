@@ -874,7 +874,7 @@ export const DevelopRightPanel: React.FC = () => {
   }
 
   return (
-    <aside className="side-panel right" style={{ position: 'relative' }}>
+    <aside className="side-panel right" data-tour="develop-right" style={{ position: 'relative' }}>
       <HistogramPanel />
 
       <div className="dock-tabs">

@@ -1272,3 +1272,150 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   width: 40%;
   animation: ai-indeterminate-slide 1.2s ease-in-out infinite;
 }
+
+/* TopBar Help & Tour Dropdown Menu */
+.topbar-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 196px;
+  background: #1b1b1b;
+  border: 1px solid #3a3a3a;
+  border-radius: 7px;
+  padding: 4px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.topbar-dropdown-item {
+  border: none;
+  background: transparent;
+  color: var(--text-1);
+  padding: 7px 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: background 0.1s;
+}
+.topbar-dropdown-item:hover {
+  background: var(--bg-hover);
+}
+
+/* Interactive First-Run Guided Tour (Spotlight + Directional Arrow) */
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: auto;
+}
+.tour-dim-full {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(2px);
+}
+.tour-spotlight {
+  position: fixed;
+  border-radius: 7px;
+  border: 2px solid var(--accent);
+  box-shadow:
+    0 0 0 9999px rgba(0, 0, 0, 0.7),
+    0 0 22px rgba(229, 169, 60, 0.55);
+  pointer-events: none;
+  transition: top 0.22s ease, left 0.22s ease, width 0.22s ease, height 0.22s ease;
+}
+.tour-card {
+  position: fixed;
+  width: 360px;
+  background: #1a1a1a;
+  border: 1px solid rgba(229, 169, 60, 0.75);
+  border-radius: 9px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.8), 0 0 20px rgba(229, 169, 60, 0.15);
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  transition: top 0.22s ease, left 0.22s ease;
+}
+.tour-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 13px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.tour-card-body {
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tour-tip-box {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #f4d28b;
+  background: rgba(229, 169, 60, 0.1);
+  border: 1px solid rgba(229, 169, 60, 0.3);
+  border-radius: 5px;
+  padding: 7px 9px;
+}
+.tour-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 13px 11px;
+  border-top: 1px solid var(--border-subtle);
+}
+.tour-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: none;
+  padding: 0;
+  background: #3d3d3d;
+  cursor: pointer;
+  transition: background 0.14s, transform 0.14s;
+}
+.tour-dot.active {
+  background: var(--accent);
+  transform: scale(1.25);
+}
+
+/* Directional Pointer Arrows on Tour Card */
+.tour-arrow {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #1a1a1a;
+  border: 1px solid rgba(229, 169, 60, 0.75);
+  transform: rotate(45deg);
+}
+.tour-arrow-top {
+  top: -7px;
+  margin-left: -6px;
+  border-right: none;
+  border-bottom: none;
+}
+.tour-arrow-bottom {
+  bottom: -7px;
+  margin-left: -6px;
+  border-left: none;
+  border-top: none;
+}
+.tour-arrow-left {
+  left: -7px;
+  margin-top: -6px;
+  border-right: none;
+  border-top: none;
+}
+.tour-arrow-right {
+  right: -7px;
+  margin-top: -6px;
+  border-left: none;
+  border-bottom: none;
+}

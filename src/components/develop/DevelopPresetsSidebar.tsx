@@ -34,7 +34,7 @@ export const DevelopPresetsSidebar: React.FC = () => {
   }
 
   return (
-    <aside className="side-panel presets-left-panel" style={{ position: 'relative' }}>
+    <aside className="side-panel presets-left-panel" data-tour="presets-left" style={{ position: 'relative' }}>
       <div className="panel-header" style={{ padding: '7px 10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <Palette size={13} style={{ color: 'var(--accent)' }} />

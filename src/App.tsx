@@ -9,6 +9,7 @@ import { DevelopRightPanel } from './components/develop/DevelopRightPanel';
 import { ExportModal } from './components/export/ExportModal';
 import { AiModelsModal } from './components/ai/AiModelsModal';
 import { UpdateModal } from './components/ui/UpdateModal';
+import { OnboardingTour } from './components/ui/OnboardingTour';
 import { useAppStore } from './store/appStore';
 
 function getBrowseGridColumns(): number {
@@ -47,7 +48,9 @@ export const App: React.FC = () => {
       // Escape: close modals -> exit active tool -> zoom out to Fit -> go back to Browse grid
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (s.exportModalOpen) {
+        if (s.tourOpen) {
+          s.setTourOpen(false);
+        } else if (s.exportModalOpen) {
           s.setExportModalOpen(false);
         } else if (s.aiModelsModalOpen) {
           s.setAiModelsModalOpen(false);
@@ -66,7 +69,7 @@ export const App: React.FC = () => {
       }
 
       // Skip other shortcuts while modal dialogs are open
-      if (s.exportModalOpen || s.aiModelsModalOpen || s.updateModalOpen) return;
+      if (s.tourOpen || s.exportModalOpen || s.aiModelsModalOpen || s.updateModalOpen) return;
 
       // Ctrl / Cmd shortcuts
       if (e.ctrlKey || e.metaKey) {
@@ -269,6 +272,7 @@ export const App: React.FC = () => {
       <ExportModal />
       <AiModelsModal />
       <UpdateModal />
+      <OnboardingTour />
     </div>
   );
 };

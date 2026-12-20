@@ -6,9 +6,11 @@
 
 ## Current Status & Handoff
 
-- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.10` In-App GitHub Update Notifier & 1-Click Installer!)
+- **Active Phase:** Phase 6 — Polish, Visual QA, & Production Packaging (`v0.2.11` Interactive First-Run Guided Tour & Help Menu!)
 - **Last Updated:** 2026-12-20
-- **Build Status:** **GREEN** (`v0.2.10` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Build Status:** **GREEN** (`v0.2.11` — Windows NSIS/MSI + GitHub Releases Windows & macOS `.dmg`)
+- **Completed in `v0.2.11`:**
+  - **Interactive First-Run Guided Tour (`OnboardingTour.tsx`, `TopBar.tsx`, `darkroom.css`):** Automatically runs on first launch (persisted via `localStorage`), highlighting each major area of Kehys RAW with a glowing amber spotlight cutout, directional arrow, and step-by-step walkthrough (Folder Tree, Grid & Virtual Copies, Browse/Develop Switch, Local AI Models, Export & Export Presets, Help Menu). Replayable anytime from the new `?` Help menu in the TopBar (alongside Check for App Updates & Open Diagnostic Logs).
 - **Completed in `v0.2.10`:**
   - **Built-in App Update Checker & 1-Click Installer (`updater.rs`, `UpdateModal.tsx`, `TopBar.tsx`):** Automatically checks GitHub Releases (`honkamies/Kehys/releases/latest`) on startup using numeric semver comparison, shows the current version badge (`v0.2.10`) and an amber **`Update vX.Y.Z`** pill in the TopBar when a newer release is published, and downloads + launches the exact OS/arch installer (`-setup.exe` / `.dmg`) with live MB/s progress.
 - **Completed in `v0.2.9`:**

@@ -73,7 +73,7 @@ export const PhotoGrid: React.FC = () => {
   }, [activePath]);
 
   return (
-    <main className="browse-center">
+    <main className="browse-center" data-tour="photo-grid">
       <div className="filter-bar">
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
           <Search size={12} style={{ position: 'absolute', left: 7, color: 'var(--text-3)' }} />

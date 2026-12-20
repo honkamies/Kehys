@@ -159,7 +159,7 @@ export const FolderTree: React.FC = () => {
   const drives = quickRoots.filter((r) => r.isDrive);
 
   return (
-    <aside className="side-panel">
+    <aside className="side-panel" data-tour="folder-tree">
       <div className="panel-header">
         <span>Folders</span>
         <div style={{ display: 'flex', gap: 3 }}>

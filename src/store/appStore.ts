@@ -150,6 +150,7 @@ interface AppState {
   aiModelsModalOpen: boolean;
   exportModalOpen: boolean;
   updateModalOpen: boolean;
+  tourOpen: boolean;
   appVersion: string;
   appUpdate: AppUpdateInfo | null;
   checkingAppUpdate: boolean;
@@ -220,6 +221,7 @@ interface AppState {
   setExportModalOpen: (v: boolean) => void;
   setAiModelsModalOpen: (v: boolean) => void;
   setUpdateModalOpen: (v: boolean) => void;
+  setTourOpen: (v: boolean) => void;
   checkForAppUpdate: (manual?: boolean) => Promise<void>;
   setAiActivity: (a: AiActivityState | null) => void;
   refreshAiModels: () => Promise<void>;
@@ -322,6 +324,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   aiModelsModalOpen: false,
   exportModalOpen: false,
   updateModalOpen: false,
+  tourOpen: (() => {
+    try {
+      const isDemo =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('demo') === '1';
+      if (isDemo) return false;
+      return localStorage.getItem('kehys_onboarding_seen_v1') !== '1';
+    } catch {
+      return false;
+    }
+  })(),
   appVersion: '',
   appUpdate: null,
   checkingAppUpdate: false,
@@ -1129,6 +1142,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setAiModelsModalOpen: (aiModelsModalOpen) => set({ aiModelsModalOpen }),
   setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen }),
+  setTourOpen: (tourOpen) => {
+    if (!tourOpen) {
+      try {
+        localStorage.setItem('kehys_onboarding_seen_v1', '1');
+      } catch {
+        // ignore
+      }
+    }
+    set({ tourOpen });
+  },
   checkForAppUpdate: async (manual = false) => {
     set({ checkingAppUpdate: true });
     try {
