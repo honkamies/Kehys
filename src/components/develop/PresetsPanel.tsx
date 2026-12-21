@@ -140,7 +140,7 @@ export const PresetsPanel: React.FC = () => {
   const [renameFolderValue, setRenameFolderValue] = useState('');
   const [movingPresetId, setMovingPresetId] = useState<string | null>(null);
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
-  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
 
   const [presetName, setPresetName] = useState('');
   const [presetGroup, setPresetGroup] = useState('My Presets');
@@ -197,7 +197,7 @@ export const PresetsPanel: React.FC = () => {
   }, [query]);
 
   const toggleFolder = (key: string) => {
-    setCollapsedFolders((prev) => ({ ...prev, [key]: !prev[key] }));
+    setExpandedFolders((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const handleCreateFolder = async () => {
@@ -540,7 +540,7 @@ export const PresetsPanel: React.FC = () => {
 
       {userFolderBuckets.map(({ folder, items }) => {
         const key = `user:${folder}`;
-        const isOpen = !collapsedFolders[key];
+        const isOpen = !!expandedFolders[key] || !!query.trim();
         const isDefault = folder === 'My Presets';
         const isRenaming = renamingFolder === folder;
         const isDropTarget = dragOverFolder === folder;
@@ -773,7 +773,7 @@ export const PresetsPanel: React.FC = () => {
 
       {builtinFolderBuckets.map(([category, items]) => {
         const key = `builtin:${category}`;
-        const isOpen = !collapsedFolders[key];
+        const isOpen = !!expandedFolders[key] || !!query.trim();
         return (
           <div key={key} className="preset-folder-block">
             <div className="preset-folder-head" onClick={() => toggleFolder(key)}>
