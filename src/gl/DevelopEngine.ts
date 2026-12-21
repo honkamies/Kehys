@@ -729,6 +729,8 @@ export class DevelopEngine {
   private healDsFlat = new Float32Array(32 * 4);
   private healRfFlat = new Float32Array(32 * 2);
   private lastCurveSig = '';
+  private autoMatchCurve: [number, number][] | null = null;
+  private autoMatchCurveSig = '';
   private baseImgRef: HTMLImageElement | null = null;
   private sampleCanvas: HTMLCanvasElement | null = null;
 
@@ -824,8 +826,17 @@ export class DevelopEngine {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
     this.hasImage = true;
     this.hasAiDenoise = false;
+    this.autoMatchCurve = null;
+    this.autoMatchCurveSig = '';
+    this.lastCurveSig = '';
     this.aiMaskImages.clear();
     this.maskCache.clear();
+  }
+
+  public setAutoMatchCurve(points: [number, number][] | null) {
+    this.autoMatchCurve = points && points.length >= 2 ? points : null;
+    this.autoMatchCurveSig = this.autoMatchCurve ? JSON.stringify(this.autoMatchCurve) : '';
+    this.lastCurveSig = '';
   }
 
   private ensureSampleCanvas(): CanvasRenderingContext2D | null {
@@ -1025,11 +1036,17 @@ export class DevelopEngine {
     }
     this.ensureFboSize(outW, outH);
 
-    // Upload 256x1 Tone Curve LUT only when curve points actually changed
-    const curveSig = JSON.stringify(recipe.curves);
+    // Upload 256x1 Tone Curve LUT only when curve points or RAW Auto-Match settings actually changed
+    const amEnabled = recipe.autoMatchEnabled !== false;
+    const amStrength = amEnabled ? Math.min(1, Math.max(0, (recipe.autoMatchStrength ?? 85) / 100)) : 0;
+    const curveSig = `${JSON.stringify(recipe.curves)}|${amEnabled ? amStrength.toFixed(3) : '0'}|${this.autoMatchCurveSig}`;
     if (curveSig !== this.lastCurveSig) {
       this.lastCurveSig = curveSig;
-      const curveBytes = buildCombinedCurveTextureData(recipe.curves);
+      const curveBytes = buildCombinedCurveTextureData(
+        recipe.curves,
+        this.autoMatchCurve,
+        amStrength
+      );
       gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveBytes);
     }

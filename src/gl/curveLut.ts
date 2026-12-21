@@ -83,11 +83,27 @@ function sampleLut(lut: Float32Array, v: number): number {
 }
 
 /**
- * Builds a 256x1 RGBA8 texture packing RGB + per-channel curves:
- * R = red(rgb(x)), G = green(rgb(x)), B = blue(rgb(x)), A = 255.
+ * Builds a 256x1 RGBA8 texture packing optional RAW Auto-Matched base curve + RGB + per-channel curves:
+ * R = red(rgb(auto(x))), G = green(rgb(auto(x))), B = blue(rgb(auto(x))), A = 255.
+ * Matches Rust `pipeline::render_recipe_on_image_ex` 1-to-1.
  */
-export function buildCombinedCurveTextureData(curves: ToneCurves): Uint8Array {
-  const rgbLut = buildCurveLut1D(curves.rgb);
+export function buildCombinedCurveTextureData(
+  curves: ToneCurves,
+  autoMatchPoints?: [number, number][] | null,
+  autoMatchStrength01 = 0
+): Uint8Array {
+  const userRgbLut = buildCurveLut1D(curves.rgb);
+  let rgbLut = userRgbLut;
+  if (autoMatchPoints && autoMatchPoints.length >= 2 && autoMatchStrength01 > 0.001) {
+    const autoLut = buildCurveLut1D(autoMatchPoints);
+    const s = Math.min(1, Math.max(0, autoMatchStrength01));
+    rgbLut = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = i / 255;
+      const matched = x + (autoLut[i] - x) * s;
+      rgbLut[i] = sampleLut(userRgbLut, matched);
+    }
+  }
   const rLut = buildCurveLut1D(curves.red);
   const gLut = buildCurveLut1D(curves.green);
   const bLut = buildCurveLut1D(curves.blue);

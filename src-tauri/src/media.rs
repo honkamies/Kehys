@@ -640,6 +640,175 @@ pub fn get_thumbnail_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> 
     Ok(base_bytes)
 }
 
+/// Computes a smooth, monotonic 11-point luminance tone curve mapping a flat linear `rawler`
+/// RAW decode toward the camera's own embedded JPEG preview (inspired by RawTherapee's
+/// Auto-Matched Tone Curve). Zero external databases or license issues — works on every camera!
+pub fn compute_auto_match_curve_from_images(
+    raw_img: &DynamicImage,
+    emb_img: &DynamicImage,
+) -> Option<Vec<[f32; 2]>> {
+    let (rw, rh) = raw_img.dimensions();
+    let (ew, eh) = emb_img.dimensions();
+    if rw < 64 || rh < 64 || ew < 64 || eh < 64 {
+        return None;
+    }
+    let r_asp = rw as f32 / rh as f32;
+    let e_asp = ew as f32 / eh as f32;
+    // Skip if camera embedded JPEG uses a different aspect ratio crop than the full RAW frame.
+    if (r_asp - e_asp).abs() > 0.08 {
+        return None;
+    }
+
+    let build_cdf = |img: &DynamicImage| -> [f32; 256] {
+        let small = img.resize(256, 256, FilterType::Triangle).to_rgb8();
+        let mut hist = [0u32; 256];
+        let mut total = 0u64;
+        for p in small.pixels() {
+            let luma = (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32)
+                .clamp(0.0, 255.0)
+                .round() as usize;
+            hist[luma.min(255)] += 1;
+            total += 1;
+        }
+        let mut cdf = [0.0f32; 256];
+        if total == 0 {
+            for i in 0..256 {
+                cdf[i] = i as f32 / 255.0;
+            }
+            return cdf;
+        }
+        let mut acc = 0u64;
+        let inv = 1.0 / total as f32;
+        for i in 0..256 {
+            acc += hist[i] as u64;
+            cdf[i] = acc as f32 * inv;
+        }
+        cdf
+    };
+
+    let raw_cdf = build_cdf(raw_img);
+    let emb_cdf = build_cdf(emb_img);
+
+    let invert_cdf = |cdf: &[f32; 256], q: f32| -> f32 {
+        let target = q.clamp(0.0, 1.0);
+        for i in 0..256 {
+            if cdf[i] >= target {
+                if i == 0 {
+                    return 0.0;
+                }
+                let prev = cdf[i - 1];
+                let span = (cdf[i] - prev).max(1e-6);
+                let frac = ((target - prev) / span).clamp(0.0, 1.0);
+                return ((i - 1) as f32 + frac) / 255.0;
+            }
+        }
+        1.0
+    };
+
+    const ANCHORS: [f32; 11] = [0.0, 0.05, 0.12, 0.22, 0.35, 0.50, 0.65, 0.78, 0.88, 0.95, 1.0];
+    let mut ys = [0.0f32; 11];
+    for (i, &x) in ANCHORS.iter().enumerate() {
+        let bin = (x * 255.0).round().clamp(0.0, 255.0) as usize;
+        let q = raw_cdf[bin];
+        let mut y = invert_cdf(&emb_cdf, q);
+        // Clamp wild deviations (e.g. heavy Active D-Lighting / exposure-biased JPEG)
+        y = y.clamp((x - 0.26).max(0.0), (x + 0.26).min(1.0));
+        // Softly anchor endpoints so deep shadows/highlights never hard-clip
+        if i == 0 {
+            y *= 0.35;
+        } else if i == ANCHORS.len() - 1 {
+            y = 1.0 - (1.0 - y) * 0.35;
+        }
+        ys[i] = y;
+    }
+
+    // One gentle smoothing pass to keep tone gradients silky smooth
+    let mut smooth = ys;
+    for i in 1..(ANCHORS.len() - 1) {
+        smooth[i] = 0.2 * ys[i - 1] + 0.6 * ys[i] + 0.2 * ys[i + 1];
+    }
+
+    // Enforce strict monotonicity
+    smooth[0] = smooth[0].clamp(0.0, 0.25);
+    for i in 1..ANCHORS.len() {
+        let max_here = 1.0 - (ANCHORS.len() - 1 - i) as f32 * 0.005;
+        smooth[i] = smooth[i].max(smooth[i - 1] + 0.008).min(max_here.max(smooth[i - 1]));
+    }
+    smooth[ANCHORS.len() - 1] = smooth[ANCHORS.len() - 1].clamp(0.75, 1.0);
+
+    let pts: Vec<[f32; 2]> = ANCHORS
+        .iter()
+        .zip(smooth.iter())
+        .map(|(&x, &y)| [(x * 10000.0).round() / 10000.0, (y * 10000.0).round() / 10000.0])
+        .collect();
+    Some(pts)
+}
+
+fn auto_match_cache_path(photo_path: &Path) -> PathBuf {
+    let key = file_cache_key(photo_path, "automatch_v1");
+    cache_root_dir().join("automatch").join(format!("{}.json", key))
+}
+
+fn compute_and_cache_auto_match_from_raw(
+    photo_path: &Path,
+    raw_img: &DynamicImage,
+) -> Option<Vec<[f32; 2]>> {
+    let (fast_emb, _, _, orient) = extract_fast_raw_header_preview(photo_path);
+    let emb_img = if let Some(e) = fast_emb {
+        apply_orientation(e, orient)
+    } else if let Some(e) = extract_raw_embedded_preview_rawler(photo_path) {
+        apply_orientation(e, orient)
+    } else {
+        return None;
+    };
+
+    let pts = compute_auto_match_curve_from_images(raw_img, &emb_img)?;
+    let cp = auto_match_cache_path(photo_path);
+    if let Some(parent) = cp.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(&pts) {
+        let _ = fs::write(&cp, json);
+    }
+    Some(pts)
+}
+
+/// Returns the cached (or freshly computed) Auto-Matched Tone Curve for a RAW file.
+/// Returns `None` for non-RAW images or if the RAW has no compatible embedded JPEG preview.
+pub fn get_or_compute_auto_match_curve(photo_path: &Path) -> Option<Vec<[f32; 2]>> {
+    let (real_path, _) = crate::sidecar::split_virtual_path(photo_path);
+    let path = real_path.as_path();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if !is_raw_extension(&ext) {
+        return None;
+    }
+
+    let cp = auto_match_cache_path(path);
+    if cp.is_file() {
+        if let Ok(txt) = fs::read_to_string(&cp) {
+            if let Ok(pts) = serde_json::from_str::<Vec<[f32; 2]>>(&txt) {
+                if pts.len() >= 2 {
+                    return Some(pts);
+                }
+            }
+        }
+    }
+
+    // Reuse cached develop preview JPEG if already built (avoids decoding 50MB RAW twice!)
+    let prev_key = file_cache_key(path, "dev_v3_2048");
+    let prev_path = cache_root_dir().join("previews").join(format!("{}.jpg", prev_key));
+    let raw_img = if prev_path.is_file() {
+        image::open(&prev_path).ok().or_else(|| decode_raw_developed(path).ok())?
+    } else {
+        decode_raw_developed(path).ok()?
+    };
+    compute_and_cache_auto_match_from_raw(path, &raw_img)
+}
+
 /// Returns high-quality JPEG (quality 96) up to `max_dim` (default 2048px) for the Develop WebGL2 viewport.
 pub fn get_develop_preview_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> {
     let (real_path, _) = crate::sidecar::split_virtual_path(path);
@@ -682,6 +851,15 @@ pub fn get_develop_preview_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, St
     let _ = fs::write(&prev_path, &bytes);
     if let Ok(mut cache) = PREVIEW_MEM_CACHE.lock() {
         cache.put(key, bytes.clone());
+    }
+    // Precompute Auto-Matched RAW tone curve using the already-decoded image (zero extra RAW decode)
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if is_raw_extension(&ext) && !auto_match_cache_path(path).is_file() {
+        let _ = compute_and_cache_auto_match_from_raw(path, &resized);
     }
     Ok(bytes)
 }
@@ -925,5 +1103,34 @@ mod tests {
             img.width(),
             img.height()
         );
+    }
+
+    #[test]
+    fn test_auto_match_curve_cr3() {
+        let sample = Path::new(r"H:\2026\2026-04-30\I29A0197.CR3");
+        if !sample.is_file() {
+            return;
+        }
+        let pts = get_or_compute_auto_match_curve(sample)
+            .expect("Expected Auto-Match curve for Canon CR3");
+        assert_eq!(pts.len(), 11, "Expected 11 curve control points");
+        for i in 1..pts.len() {
+            assert!(
+                pts[i][0] > pts[i - 1][0],
+                "Curve X must be strictly increasing: {:?}",
+                pts
+            );
+            assert!(
+                pts[i][1] >= pts[i - 1][1],
+                "Curve Y must be monotonic: {:?}",
+                pts
+            );
+            assert!((0.0..=1.0).contains(&pts[i][1]));
+        }
+        let max_dev = pts
+            .iter()
+            .map(|p| (p[1] - p[0]).abs())
+            .fold(0.0f32, f32::max);
+        println!("I29A0197.CR3 Auto-Match curve (max_dev={:.4}): {:?}", max_dev, pts);
     }
 }

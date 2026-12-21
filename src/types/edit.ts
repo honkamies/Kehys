@@ -170,6 +170,8 @@ export interface EditRecipe {
   whites: number;      // -100..100
   blacks: number;      // -100..100
   brilliance: number;  // 0..100 (ON1-style smart tone/color)
+  autoMatchEnabled?: boolean; // RAW Auto-Matched camera JPEG tone curve (default true)
+  autoMatchStrength?: number; // 0..100 (default 85)
 
   // Presence
   texture: number;     // -100..100
@@ -393,6 +395,8 @@ export function createDefaultRecipe(): EditRecipe {
     whites: 0,
     blacks: 0,
     brilliance: 0,
+    autoMatchEnabled: true,
+    autoMatchStrength: 85,
     texture: 0,
     clarity: 0,
     dehaze: 0,

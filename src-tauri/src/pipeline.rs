@@ -877,15 +877,28 @@ fn apply_heal_spots(w: usize, h: usize, rgb: &mut [f32], spots: &[crate::recipe:
 /// Render a photo at full native resolution through the complete non-destructive EditRecipe.
 pub fn render_full_pipeline(photo_path: &Path, recipe: &EditRecipe) -> Result<(u32, u32, Vec<f32>), String> {
     let img = decode_image_full(photo_path)?;
-    render_recipe_on_image(photo_path, &img, recipe, true)
+    render_recipe_on_image_ex(photo_path, &img, recipe, true, true)
 }
 
-/// Render any `DynamicImage` (full-res or thumbnail) through an `EditRecipe`.
+/// Render any `DynamicImage` (thumbnail/JPEG base) through an `EditRecipe` without double-applying
+/// RAW Auto-Match (since Browse thumbnails already start from the camera's embedded JPEG preview).
 pub fn render_recipe_on_image(
     photo_path: &Path,
     img: &image::DynamicImage,
     recipe: &EditRecipe,
     allow_ai_denoise: bool,
+) -> Result<(u32, u32, Vec<f32>), String> {
+    render_recipe_on_image_ex(photo_path, img, recipe, allow_ai_denoise, false)
+}
+
+/// Render any `DynamicImage` through an `EditRecipe`, optionally applying the RAW Auto-Matched
+/// Tone Curve when `apply_auto_match` is true (i.e. source `img` is a flat linear `rawler` decode).
+pub fn render_recipe_on_image_ex(
+    photo_path: &Path,
+    img: &image::DynamicImage,
+    recipe: &EditRecipe,
+    allow_ai_denoise: bool,
+    apply_auto_match: bool,
 ) -> Result<(u32, u32, Vec<f32>), String> {
     let (w0, h0, mut rgb) = dynamic_to_rgb_f32(img);
     let mut w = w0 as usize;
@@ -945,8 +958,29 @@ pub fn render_recipe_on_image(
         })
         .collect();
 
-    // Precompute Tone Curve LUTs
-    let lut_rgb = build_curve_lut(&recipe.curves.rgb);
+    // Precompute Tone Curve LUTs (composing RAW Auto-Matched base curve BEFORE user RGB curve
+    // so WebGL2 Develop viewport and full-res Rust export match 1-to-1!)
+    let user_lut_rgb = build_curve_lut(&recipe.curves.rgb);
+    let lut_rgb: [f32; 256] = if apply_auto_match
+        && recipe.auto_match_enabled
+        && recipe.auto_match_strength > 0.1
+    {
+        if let Some(auto_pts) = crate::media::get_or_compute_auto_match_curve(photo_path) {
+            let auto_lut = build_curve_lut(&auto_pts);
+            let s = (recipe.auto_match_strength / 100.0).clamp(0.0, 1.0);
+            let mut composed = [0.0f32; 256];
+            for i in 0..256 {
+                let x = i as f32 / 255.0;
+                let matched = x + (auto_lut[i] - x) * s;
+                composed[i] = sample_lut(&user_lut_rgb, matched);
+            }
+            composed
+        } else {
+            user_lut_rgb
+        }
+    } else {
+        user_lut_rgb
+    };
     let lut_r = build_curve_lut(&recipe.curves.red);
     let lut_g = build_curve_lut(&recipe.curves.green);
     let lut_b = build_curve_lut(&recipe.curves.blue);

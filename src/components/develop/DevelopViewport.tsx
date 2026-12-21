@@ -22,7 +22,7 @@ import {
   Trash2,
   ZoomIn,
 } from 'lucide-react';
-import { buildMediaUrl, generateAiMask, saveEditedThumb } from '../../api/tauri';
+import { buildMediaUrl, generateAiMask, getAutoMatchCurve, saveEditedThumb } from '../../api/tauri';
 import { DevelopEngine } from '../../gl/DevelopEngine';
 import { useAppStore } from '../../store/appStore';
 import { createDefaultRecipe } from '../../types/edit';
@@ -232,6 +232,16 @@ export const DevelopViewport: React.FC = () => {
       engineRef.current.setBaseImage(img);
       setLoadingImg(false);
       setImgVersion((v) => v + 1);
+      // Load cached Auto-Matched RAW tone curve (computed right alongside preview JPEG)
+      getAutoMatchCurve(activePath)
+        .then((pts) => {
+          if (cancelled || !engineRef.current) return;
+          engineRef.current.setAutoMatchCurve(pts);
+          setImgVersion((v) => v + 1);
+        })
+        .catch(() => {
+          // Non-fatal: falls back to flat neutral RAW curve
+        });
     };
     img.onerror = () => {
       if (!cancelled) {

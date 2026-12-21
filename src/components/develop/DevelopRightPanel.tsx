@@ -79,6 +79,7 @@ export const DevelopRightPanel: React.FC = () => {
 
   const {
     activePath,
+    mediaItems,
     recipe,
     patchRecipe,
     updateRecipe,
@@ -117,6 +118,9 @@ export const DevelopRightPanel: React.FC = () => {
   const snapshot = () => commitHistoryPoint(structuredClone(recipe));
   const def = createDefaultRecipe();
   const activeMask = recipe.masks.find((m) => m.id === activeMaskId) ?? null;
+  const activeIsRaw = mediaItems.find((m) => m.path === activePath)?.isRaw ?? false;
+  const autoMatchOn = recipe.autoMatchEnabled !== false;
+  const autoMatchStrength = recipe.autoMatchStrength ?? 85;
 
   const saveDevFavorites = (next: string[]) => {
     setDevFavorites(next);
@@ -964,6 +968,65 @@ export const DevelopRightPanel: React.FC = () => {
                 });
               }}
             >
+              {/* RAW Auto-Matched Camera Curve (only shown on RAW files) */}
+              {activeIsRaw && (
+                <div
+                  style={{
+                    marginBottom: 8,
+                    padding: '5px 7px',
+                    borderRadius: 5,
+                    background: autoMatchOn ? 'rgba(229,169,60,0.08)' : 'rgba(255,255,255,0.03)',
+                    border: `1px solid ${autoMatchOn ? 'rgba(229,169,60,0.3)' : 'var(--border)'}`,
+                  }}
+                  title="Automatically matches your camera's embedded JPEG tone curve so RAW files look natural and punchy right away while keeping all sliders at 0. Turn off for flat linear output."
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        color: autoMatchOn ? 'var(--accent)' : 'var(--text-2)',
+                        cursor: 'pointer',
+                        userSelect: 'none',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={autoMatchOn}
+                        onChange={(e) => {
+                          snapshot();
+                          patchRecipe({ autoMatchEnabled: e.target.checked });
+                        }}
+                        style={{ accentColor: 'var(--accent)', margin: 0 }}
+                      />
+                      <Sparkles size={11} />
+                      RAW Camera Match
+                    </label>
+                    <span style={{ fontSize: 10, color: 'var(--text-3)', fontVariantNumeric: 'tabular-nums' }}>
+                      {autoMatchOn ? `${Math.round(autoMatchStrength)}%` : 'Linear'}
+                    </span>
+                  </div>
+                  {autoMatchOn && (
+                    <div style={{ marginTop: 4 }}>
+                      <SliderRow
+                        label="Match"
+                        value={autoMatchStrength}
+                        min={0}
+                        max={100}
+                        step={1}
+                        defaultValue={85}
+                        format={(v) => `${Math.round(v)}%`}
+                        onStartDrag={snapshot}
+                        onChange={(v) => patchRecipe({ autoMatchStrength: v })}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Auto Tone + White Balance Eyedropper + Spot Heal quick row */}
               <div style={{ display: 'flex', gap: 5, marginBottom: 8 }}>
                 <button

@@ -467,6 +467,11 @@ export async function revealInExplorer(path: string): Promise<void> {
   return invoke<void>('cmd_reveal_in_explorer', { path });
 }
 
+export async function getAutoMatchCurve(path: string): Promise<[number, number][] | null> {
+  if (isDemoMode()) return null;
+  return invoke<[number, number][] | null>('cmd_get_auto_match_curve', { path });
+}
+
 export async function generateAiMask(params: {
   photoPath: string;
   maskId: string;

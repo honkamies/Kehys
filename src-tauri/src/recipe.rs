@@ -237,6 +237,9 @@ pub struct CropTransform {
     pub perspective_h: f32,
 }
 
+fn default_true() -> bool {
+    true
+}
 fn default_one() -> f32 {
     1.0
 }
@@ -260,6 +263,9 @@ fn default_thirty_five() -> f32 {
 }
 fn default_eighty() -> f32 {
     80.0
+}
+fn default_eighty_five() -> f32 {
+    85.0
 }
 fn default_ai_denoise_model() -> String {
     "scunet_psnr".to_string()
@@ -326,6 +332,10 @@ pub struct EditRecipe {
     pub blacks: f32,
     #[serde(default)]
     pub brilliance: f32,
+    #[serde(default = "default_true")]
+    pub auto_match_enabled: bool,
+    #[serde(default = "default_eighty_five")]
+    pub auto_match_strength: f32,
 
     #[serde(default)]
     pub texture: f32,
@@ -433,6 +443,8 @@ impl Default for EditRecipe {
             whites: 0.0,
             blacks: 0.0,
             brilliance: 0.0,
+            auto_match_enabled: true,
+            auto_match_strength: 85.0,
             texture: 0.0,
             clarity: 0.0,
             dehaze: 0.0,

@@ -448,6 +448,16 @@ fn cmd_read_recent_logs(max_lines: Option<usize>) -> String {
 }
 
 #[tauri::command]
+async fn cmd_get_auto_match_curve(path: String) -> Option<Vec<[f32; 2]>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::media::get_or_compute_auto_match_curve(Path::new(&path))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
 fn cmd_open_logs_folder() -> Result<(), String> {
     let dir = logs_dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -771,6 +781,7 @@ pub fn run() {
             cmd_get_log_path,
             cmd_read_recent_logs,
             cmd_open_logs_folder,
+            cmd_get_auto_match_curve,
             cmd_reveal_in_explorer,
             cmd_generate_ai_mask,
             cmd_prepare_ai_denoise,
