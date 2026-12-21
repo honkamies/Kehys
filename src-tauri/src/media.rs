@@ -62,7 +62,7 @@ fn file_cache_key(path: &Path, tag: &str) -> String {
 
 pub fn thumb_cache_path(path: &Path, max_dim: u32, size: u64, mtime_secs: u64) -> PathBuf {
     let clamped = max_dim.clamp(128, 1024);
-    let key = file_cache_key_parts(path, size, mtime_secs, &format!("thumb_{}", clamped));
+    let key = file_cache_key_parts(path, size, mtime_secs, &format!("thumb_v2_{}", clamped));
     cache_root_dir().join("thumbs").join(format!("{}.jpg", key))
 }
 
@@ -98,7 +98,11 @@ pub fn parse_exif_from_bytes(buf: &[u8]) -> (ExifSummary, (u32, u32), u32) {
         if let Some(f) = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY) {
             summary.date_taken = f.display_value().to_string().trim_matches('"').to_string();
         }
-        if let Some(f) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
+        if let Some(f) = exif
+            .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+            .or_else(|| exif.get_field(exif::Tag::Orientation, exif::In::THUMBNAIL))
+            .or_else(|| exif.fields().find(|fl| fl.tag == exif::Tag::Orientation))
+        {
             orient = f.value.get_uint(0).unwrap_or(1);
         }
         if let (Some(w), Some(h)) = (
@@ -174,7 +178,11 @@ fn read_exif_orientation(path: &Path) -> u32 {
     if let Ok(file) = fs::File::open(path) {
         let mut reader = BufReader::new(file);
         if let Ok(exif) = exif::Reader::new().read_from_container(&mut reader) {
-            if let Some(f) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
+            if let Some(f) = exif
+                .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+                .or_else(|| exif.get_field(exif::Tag::Orientation, exif::In::THUMBNAIL))
+                .or_else(|| exif.fields().find(|fl| fl.tag == exif::Tag::Orientation))
+            {
                 return f.value.get_uint(0).unwrap_or(1);
             }
         }
@@ -293,7 +301,24 @@ fn extract_fast_raw_header_preview(path: &Path) -> (Option<DynamicImage>, ExifSu
     if let Some(jpeg_bytes) = best_slice {
         if let Ok(img) = image::load_from_memory_with_format(jpeg_bytes, ImageFormat::Jpeg) {
             if img.width() >= 160 && img.height() >= 120 {
-                return (Some(img), exif, dims, orient);
+                // If outer RAW container didn't yield Orientation (common on CR3, RAF, ORF),
+                // check EXIF embedded inside the carved JPEG preview itself!
+                let mut final_orient = orient;
+                let mut final_exif = exif;
+                let mut final_dims = dims;
+                if final_orient == 1 || final_exif.camera.is_empty() {
+                    let (jexif, jdims, jorient) = parse_exif_from_bytes(jpeg_bytes);
+                    if final_orient == 1 && jorient != 1 {
+                        final_orient = jorient;
+                    }
+                    if final_exif.camera.is_empty() && !jexif.camera.is_empty() {
+                        final_exif = jexif;
+                    }
+                    if final_dims.0 == 0 && jdims.0 > 0 {
+                        final_dims = jdims;
+                    }
+                }
+                return (Some(img), final_exif, final_dims, final_orient);
             }
         }
     }
@@ -320,18 +345,28 @@ fn extract_raw_embedded_preview_rawler(path: &Path) -> Option<DynamicImage> {
 }
 
 /// Full RAW demosaic & develop using `rawler::imgop::develop::RawDevelop` -> RGB8/16 DynamicImage.
+/// Applies `raw_image.orientation` explicitly because `RawDevelop::develop_intermediate()` returns
+/// pixels in raw sensor orientation (so portrait RAW shots would otherwise appear sideways!).
 pub fn decode_raw_developed(path: &Path) -> Result<DynamicImage, String> {
     let raw_image = rawler::decode_file(path)
         .map_err(|e| format!("RAW decode failed for {:?}: {}", path, e))?;
+    let mut orient = raw_image.orientation.to_u16() as u32;
+    if orient <= 1 {
+        let exif_o = read_exif_orientation(path);
+        if exif_o > 1 {
+            orient = exif_o;
+        }
+    }
 
     let developer = RawDevelop::default();
     let developed = developer
         .develop_intermediate(&raw_image)
         .map_err(|e| format!("RAW develop failed: {}", e))?;
 
-    developed
+    let img = developed
         .to_dynamic_image()
-        .ok_or_else(|| "Failed to convert developed RAW to DynamicImage".to_string())
+        .ok_or_else(|| "Failed to convert developed RAW to DynamicImage".to_string())?;
+    Ok(apply_orientation(img, orient))
 }
 
 /// Decode any supported image (RAW or standard) at full native resolution.
@@ -349,7 +384,8 @@ pub fn decode_image_full(path: &Path) -> Result<DynamicImage, String> {
             Ok(img) => Ok(img),
             Err(raw_err) => {
                 if let Some(emb) = extract_raw_embedded_preview_rawler(path) {
-                    Ok(emb)
+                    let orient = read_exif_orientation(path);
+                    Ok(apply_orientation(emb, orient))
                 } else {
                     Err(raw_err)
                 }
@@ -370,7 +406,7 @@ pub fn ensure_thumbnail_and_exif(
     let (real_path, _) = crate::sidecar::split_virtual_path(path);
     let path = real_path.as_path();
     let clamped = max_dim.clamp(128, 1024);
-    let key = file_cache_key(path, &format!("thumb_{}", clamped));
+    let key = file_cache_key(path, &format!("thumb_v2_{}", clamped));
     let thumb_dir = cache_root_dir().join("thumbs");
     let thumb_path = thumb_dir.join(format!("{}.jpg", key));
 
@@ -472,7 +508,7 @@ pub fn get_thumbnail_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> 
     let (real_path, _) = crate::sidecar::split_virtual_path(path);
 
     // Ensure base unedited thumbnail exists on disk first
-    let key = file_cache_key(&real_path, &format!("thumb_{}", clamped));
+    let key = file_cache_key(&real_path, &format!("thumb_v2_{}", clamped));
     let thumb_dir = cache_root_dir().join("thumbs");
     let thumb_path = thumb_dir.join(format!("{}.jpg", key));
 
@@ -524,7 +560,7 @@ pub fn get_develop_preview_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, St
     let (real_path, _) = crate::sidecar::split_virtual_path(path);
     let path = real_path.as_path();
     let clamped = max_dim.clamp(512, 3200);
-    let key = file_cache_key(path, &format!("dev_{}", clamped));
+    let key = file_cache_key(path, &format!("dev_v2_{}", clamped));
 
     if let Ok(mut cache) = PREVIEW_MEM_CACHE.lock() {
         if let Some(hit) = cache.get(&key) {
