@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Columns2, CopyPlus, Cpu, FileEdit, Flag, Search, SlidersHorizontal, Star, X, XCircle } from 'lucide-react';
+import { Columns2, CopyPlus, Cpu, FileEdit, Flag, RefreshCw, Search, SlidersHorizontal, Star, X, XCircle } from 'lucide-react';
 import { batchRenamePhotos, buildMediaUrl } from '../../api/tauri';
 import { useAppStore } from '../../store/appStore';
 import type { ColorLabel, MediaItem } from '../../types/edit';
@@ -47,7 +47,19 @@ export const PhotoGrid: React.FC = () => {
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameTmpl, setRenameTmpl] = useState('{orig}_{seq}');
   const [renameStart, setRenameStart] = useState(1);
+  const [bgMenu, setBgMenu] = useState<{ x: number; y: number } | null>(null);
   const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!bgMenu) return;
+    const close = () => setBgMenu(null);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('blur', close);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('blur', close);
+    };
+  }, [bgMenu]);
 
   // Non-passive wheel listener so Ctrl+MouseWheel zooms Browse thumbnails smoothly
   // instead of zooming the WebView page.
@@ -112,7 +124,38 @@ export const PhotoGrid: React.FC = () => {
   }, [activePath]);
 
   return (
-    <main ref={mainRef} className="browse-center" data-tour="photo-grid">
+    <main
+      ref={mainRef}
+      className="browse-center"
+      data-tour="photo-grid"
+      onContextMenu={(e) => {
+        // Replace native WebView2 context menu ("Refresh" which reloads the whole app!)
+        // with a clean in-place folder refresh menu.
+        if ((e.target as HTMLElement)?.closest('.photo-card')) return;
+        e.preventDefault();
+        setBgMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {bgMenu && (
+        <div
+          className="ctx-menu"
+          style={{ left: Math.min(bgMenu.x, window.innerWidth - 200), top: Math.min(bgMenu.y, window.innerHeight - 60), width: 190 }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <button
+            className="ctx-menu-item"
+            onClick={() => {
+              setBgMenu(null);
+              refreshFolder();
+            }}
+          >
+            <RefreshCw size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            <span style={{ flex: 1 }}>Refresh Folder</span>
+            <span className="ctx-menu-kbd">F5</span>
+          </button>
+        </div>
+      )}
       <div className="filter-bar">
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
           <Search size={12} style={{ position: 'absolute', left: 7, color: 'var(--text-3)' }} />
@@ -191,6 +234,15 @@ export const PhotoGrid: React.FC = () => {
         </select>
 
         <div style={{ flex: 1 }} />
+
+        <button
+          className="btn btn-ghost btn-icon"
+          style={{ width: 24, height: 24 }}
+          onClick={() => refreshFolder()}
+          title="Refresh current folder for new photos (F5 / Ctrl+R)"
+        >
+          <RefreshCw size={13} />
+        </button>
 
         {selectedPaths.length >= 2 && (
           <button

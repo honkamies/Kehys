@@ -74,9 +74,21 @@ export const App: React.FC = () => {
       // Skip other shortcuts while modal dialogs are open
       if (s.tourOpen || s.exportModalOpen || s.aiModelsModalOpen || s.updateModalOpen) return;
 
+      // F5: Refresh current folder cleanly (never reload the whole WebView!)
+      if (e.key === 'F5') {
+        e.preventDefault();
+        s.refreshFolder();
+        return;
+      }
+
       // Ctrl / Cmd shortcuts
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase();
+        if (k === 'r') {
+          e.preventDefault();
+          s.refreshFolder();
+          return;
+        }
         if (k === 'z' && !e.shiftKey) {
           e.preventDefault();
           s.undo();

@@ -157,6 +157,7 @@ interface AppState {
   scanning: boolean;
   scanError: string | null;
   thumbProgress: ThumbProgress;
+  treeRefreshNonce: number;
 
   // Browse Filters & Layout
   thumbSize: number;
@@ -342,6 +343,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   scanning: false,
   scanError: null,
   thumbProgress: { folder: '', completed: 0, total: 0, threads: 0, active: false },
+  treeRefreshNonce: 0,
 
   thumbSize: 210,
   searchQuery: '',
@@ -565,6 +567,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openFolder: async (path) => {
+    const curFolder = get().currentFolder;
+    const isSameFolder =
+      !!curFolder && curFolder.toLowerCase() === path.toLowerCase() && get().mediaItems.length > 0;
+    if (isSameFolder) {
+      await get().refreshFolder();
+      return;
+    }
+
     // Cancel any previous folder's thumbnail generation immediately
     activeThumbJobId = 0;
     cancelFolderThumbs().catch(() => {});
@@ -635,8 +645,81 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   refreshFolder: async () => {
-    const cur = get().currentFolder;
-    if (cur) await get().openFolder(cur);
+    const path = get().currentFolder;
+    if (!path) return;
+
+    // Non-destructive in-place refresh: keeps grid mounted, scroll position, selection,
+    // expanded folder tree, and live edited thumbnails intact!
+    set((s) => ({
+      treeRefreshNonce: s.treeRefreshNonce + 1,
+      statusMessage: `Refreshing ${path}…`,
+    }));
+
+    try {
+      const prevItems = get().mediaItems;
+      const prevPaths = new Set(prevItems.map((m) => m.path));
+      const prevByPath = new Map(prevItems.map((m) => [m.path, m]));
+      const items = await scanFolder(path, 420);
+
+      // Keep any already-loaded EXIF/dimensions from previous scan if unchanged
+      const merged = items.map((it) => {
+        const old = prevByPath.get(it.path);
+        if (!old) return it;
+        return {
+          ...it,
+          width: it.width || old.width,
+          height: it.height || old.height,
+          exif: it.exif.camera || it.exif.focalLength || it.exif.iso ? it.exif : old.exif,
+        };
+      });
+
+      const newCount = merged.filter((it) => !prevPaths.has(it.path)).length;
+      const removedCount = prevItems.filter((old) => !merged.some((it) => it.path === old.path)).length;
+      const missing = merged
+        .filter((i) => !i.thumbReady && !i.isVirtualCopy)
+        .map((i) => i.path);
+
+      const newSet = new Set(merged.map((m) => m.path));
+      const keptSelected = get().selectedPaths.filter((p) => newSet.has(p));
+      const prevActive = get().activePath;
+      const keepActive =
+        prevActive && newSet.has(prevActive) ? prevActive : merged[0]?.path ?? null;
+
+      set((s) => {
+        const nextLive: Record<string, string> = {};
+        for (const [k, v] of Object.entries(s.liveThumbs)) {
+          if (newSet.has(k)) nextLive[k] = v;
+        }
+        const summary =
+          newCount > 0 || removedCount > 0
+            ? `Refreshed: ${newCount > 0 ? `+${newCount} new` : ''}${newCount > 0 && removedCount > 0 ? ', ' : ''}${removedCount > 0 ? `-${removedCount} removed` : ''} (${merged.length} total)`
+            : `Folder up to date (${merged.length} photo${merged.length === 1 ? '' : 's'})`;
+        return {
+          mediaItems: merged,
+          scanning: false,
+          selectedPaths: keptSelected.length ? keptSelected : keepActive ? [keepActive] : [],
+          activePath: keepActive,
+          liveThumbs: nextLive,
+          folderCounts: { ...s.folderCounts, [path]: merged.length },
+          thumbProgress:
+            missing.length > 0
+              ? { folder: path, completed: 0, total: missing.length, threads: 0, active: true }
+              : { folder: path, completed: merged.length, total: merged.length, threads: 0, active: false },
+          statusMessage:
+            missing.length > 0
+              ? `${summary} — generating ${missing.length} new preview${missing.length === 1 ? '' : 's'}…`
+              : summary,
+        };
+      });
+
+      if (missing.length > 0) {
+        const jobId = nextClientJobId++;
+        activeThumbJobId = jobId;
+        startFolderThumbs(jobId, path, missing, 420).catch(() => {});
+      }
+    } catch (err) {
+      set({ statusMessage: `Refresh failed: ${String(err)}` });
+    }
   },
 
   selectPhoto: async (path, multi = false, range = false) => {

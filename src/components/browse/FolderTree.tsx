@@ -33,6 +33,7 @@ const TreeItem: React.FC<TreeItemProps> = ({ node, depth, allowExpand = true }) 
     toggleFavoriteFolder,
     folderCounts,
     loadFolderCounts,
+    treeRefreshNonce,
   } = useAppStore();
 
   const cacheKey = node.path.toLowerCase();
@@ -43,6 +44,26 @@ const TreeItem: React.FC<TreeItemProps> = ({ node, depth, allowExpand = true }) 
   const [loading, setLoading] = useState(false);
 
   const isActive = currentFolder.toLowerCase() === cacheKey;
+
+  // Silently re-check immediate subfolders when Refresh is triggered (keeps expanded state intact!)
+  useEffect(() => {
+    if (treeRefreshNonce === 0) return;
+    if (!isActive && !expanded) return;
+    let cancelled = false;
+    listSubfolders(node.path)
+      .then((subs) => {
+        if (cancelled) return;
+        persistedChildrenCache.set(cacheKey, subs);
+        setChildren(subs);
+        if (subs.length > 0) {
+          loadFolderCounts(subs.slice(0, 80).map((s) => s.path));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [treeRefreshNonce]);
   const isFav = favoriteFolders.some((f) => f.path.toLowerCase() === cacheKey);
   const count = folderCounts[node.path];
   const canShowChevron = allowExpand && (children === null ? node.hasChildren : children.length > 0);
