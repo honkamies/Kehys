@@ -163,7 +163,7 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
 
 #[inline]
 fn wheel_tint(wheel: &ColorWheel) -> (f32, f32, f32) {
-    let s = (wheel.sat / 100.0).clamp(0.0, 1.0) * 0.35;
+    let s = (wheel.sat / 100.0).clamp(0.0, 1.0) * 0.49;
     let (r, g, b) = hsl_to_rgb((wheel.hue / 360.0).rem_euclid(1.0), 1.0, 0.5);
     ((r - 0.5) * s, (g - 0.5) * s, (b - 0.5) * s)
 }
@@ -666,9 +666,9 @@ fn apply_local_pixel(r: f32, g: f32, b: f32, adj: &LocalAdjustments, alpha: f32)
     let mut ng = g;
     let mut nb = b;
 
-    // Temperature & Tint
-    let temp = adj.temperature / 100.0 * 0.25;
-    let tint = adj.tint / 100.0 * 0.20;
+    // Temperature & Tint (+40% headroom)
+    let temp = adj.temperature / 100.0 * 0.35;
+    let tint = adj.tint / 100.0 * 0.28;
     nr *= 1.0 + temp + tint * 0.4;
     ng *= 1.0 - tint * 0.6;
     nb *= 1.0 - temp + tint * 0.4;
@@ -681,43 +681,48 @@ fn apply_local_pixel(r: f32, g: f32, b: f32, adj: &LocalAdjustments, alpha: f32)
         nb *= ev;
     }
 
-    // Highlights / Shadows
+    // Highlights / Shadows (+40% headroom)
     let lum = (0.2126 * nr + 0.7152 * ng + 0.0722 * nb).clamp(0.0, 1.0);
     if adj.shadows.abs() > 1e-3 {
         let sw = (1.0 - lum).powi(2);
-        let boost = (adj.shadows / 100.0) * 0.55 * sw;
+        let boost = (adj.shadows / 100.0) * 0.77 * sw;
         nr += boost;
         ng += boost;
         nb += boost;
     }
     if adj.highlights.abs() > 1e-3 {
         let hw = lum * lum;
-        let shift = (adj.highlights / 100.0) * 0.45 * hw;
+        let shift = (adj.highlights / 100.0) * 0.63 * hw;
         nr += shift;
         ng += shift;
         nb += shift;
     }
 
-    // Contrast
+    // Contrast (+40% headroom)
     if adj.contrast.abs() > 1e-3 {
-        let c = 1.0 + adj.contrast / 100.0 * 0.85;
+        let c = 1.0 + adj.contrast / 100.0 * 1.19;
         nr = (nr - 0.5) * c + 0.5;
         ng = (ng - 0.5) * c + 0.5;
         nb = (nb - 0.5) * c + 0.5;
     }
 
-    // Dehaze
+    // Dehaze (+40% headroom)
     if adj.dehaze.abs() > 1e-3 {
-        let dh = adj.dehaze / 100.0 * 0.35;
+        let dh = adj.dehaze / 100.0 * 0.49;
         nr = (nr - dh * 0.25) * (1.0 + dh * 0.45);
         ng = (ng - dh * 0.25) * (1.0 + dh * 0.45);
         nb = (nb - dh * 0.25) * (1.0 + dh * 0.45);
     }
 
-    // Saturation
+    // Saturation (+40% headroom on positive boost)
     if adj.saturation.abs() > 1e-3 {
         let l2 = 0.2126 * nr + 0.7152 * ng + 0.0722 * nb;
-        let sat = 1.0 + adj.saturation / 100.0;
+        let s_adj = if adj.saturation >= 0.0 {
+            adj.saturation / 100.0 * 1.4
+        } else {
+            adj.saturation / 100.0
+        };
+        let sat = (1.0 + s_adj).max(0.0);
         nr = l2 + (nr - l2) * sat;
         ng = l2 + (ng - l2) * sat;
         nb = l2 + (nb - l2) * sat;
@@ -972,10 +977,10 @@ pub fn render_recipe_on_image(
     let g_hi = wheel_tint(&recipe.grading_highlights);
     let g_bal = recipe.grading_balance / 100.0 * 0.35;
 
-    let temp = recipe.temperature / 100.0 * 0.28;
-    let tint = recipe.tint / 100.0 * 0.22;
+    let temp = recipe.temperature / 100.0 * 0.39;
+    let tint = recipe.tint / 100.0 * 0.31;
     let ev = 2.0f32.powf(recipe.exposure);
-    let contrast = 1.0 + recipe.contrast / 100.0 * 0.85;
+    let contrast = 1.0 + recipe.contrast / 100.0 * 1.19;
     let highlights = recipe.highlights / 100.0;
     let shadows = recipe.shadows / 100.0;
     let whites = recipe.whites / 100.0;
@@ -1001,30 +1006,30 @@ pub fn render_recipe_on_image(
         g *= ev;
         b *= ev;
 
-        // Brilliance AI (ON1-style smart shadow lift + midtone micro-pop + subtle vibrance)
+        // Brilliance AI (ON1-style smart shadow lift + midtone micro-pop + subtle vibrance, +40% headroom)
         if brilliance > 0.001 {
             let l0 = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
-            let lift = brilliance * 0.28 * (1.0 - l0).powi(2);
-            let hi_guard = brilliance * 0.12 * l0.powi(3);
-            r = (r + lift - hi_guard) * (1.0 + brilliance * 0.08);
-            g = (g + lift - hi_guard) * (1.0 + brilliance * 0.08);
-            b = (b + lift - hi_guard) * (1.0 + brilliance * 0.08);
+            let lift = brilliance * 0.39 * (1.0 - l0).powi(2);
+            let hi_guard = brilliance * 0.17 * l0.powi(3);
+            r = (r + lift - hi_guard) * (1.0 + brilliance * 0.11);
+            g = (g + lift - hi_guard) * (1.0 + brilliance * 0.11);
+            b = (b + lift - hi_guard) * (1.0 + brilliance * 0.11);
         }
 
-        // Highlights / Shadows / Whites / Blacks
+        // Highlights / Shadows / Whites / Blacks (+40% headroom)
         let lum = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
         let sw = (1.0 - lum).powi(2);
         let hw = lum * lum;
         let bw = (1.0 - lum).powi(4);
         let ww = lum.powi(3);
-        let tone_delta = shadows * 0.52 * sw + highlights * 0.48 * hw + blacks * 0.28 * bw + whites * 0.30 * ww;
+        let tone_delta = shadows * 0.73 * sw + highlights * 0.67 * hw + blacks * 0.39 * bw + whites * 0.42 * ww;
         r += tone_delta;
         g += tone_delta;
         b += tone_delta;
 
-        // Dehaze
+        // Dehaze (+40% headroom)
         if dehaze.abs() > 0.001 {
-            let dh = dehaze * 0.38;
+            let dh = dehaze * 0.53;
             r = (r - dh * 0.22) * (1.0 + dh * 0.45);
             g = (g - dh * 0.22) * (1.0 + dh * 0.45);
             b = (b - dh * 0.22) * (1.0 + dh * 0.45);
@@ -1040,13 +1045,14 @@ pub fn render_recipe_on_image(
         g = sample_lut(&lut_g, sample_lut(&lut_rgb, g));
         b = sample_lut(&lut_b, sample_lut(&lut_rgb, b));
 
-        // Vibrance & Saturation
+        // Vibrance & Saturation (+40% headroom)
         let l2 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         let maxc = r.max(g).max(b);
         let minc = r.min(g).min(b);
         let cur_sat = maxc - minc;
-        let vib_boost = (vibrance + brilliance * 0.22) * (1.0 - cur_sat).max(0.0);
-        let total_sat = (1.0 + saturation + vib_boost).max(0.0);
+        let vib_boost = (vibrance * 1.4 + brilliance * 0.31) * (1.0 - cur_sat).max(0.0);
+        let sat_adj = if saturation >= 0.0 { saturation * 1.4 } else { saturation };
+        let total_sat = (1.0 + sat_adj + vib_boost).max(0.0);
         r = l2 + (r - l2) * total_sat;
         g = l2 + (g - l2) * total_sat;
         b = l2 + (b - l2) * total_sat;
@@ -1065,9 +1071,10 @@ pub fn render_recipe_on_image(
                 let wt = (1.0 - d / 0.11).max(0.0);
                 if wt > 0.0 {
                     let wt2 = wt * wt * (3.0 - 2.0 * wt);
-                    dh_acc += (ch.h / 100.0) * 0.08 * wt2;
-                    ds_acc += (ch.s / 100.0) * wt2;
-                    dl_acc += (ch.l / 100.0) * 0.35 * wt2;
+                    dh_acc += (ch.h / 100.0) * 0.11 * wt2;
+                    let ch_s = if ch.s >= 0.0 { ch.s * 1.4 } else { ch.s };
+                    ds_acc += (ch_s / 100.0) * wt2;
+                    dl_acc += (ch.l / 100.0) * 0.49 * wt2;
                 }
             }
             hh = (hh + dh_acc).rem_euclid(1.0);
@@ -1084,9 +1091,9 @@ pub fn render_recipe_on_image(
         let w_sh = (1.0 - lg).powi(2);
         let w_hi = lg * lg;
         let w_mid = (1.0 - (lg - 0.5).abs() * 2.0).max(0.0);
-        let l_shift = (recipe.grading_shadows.lum / 100.0 * 0.2 * w_sh)
-            + (recipe.grading_midtones.lum / 100.0 * 0.2 * w_mid)
-            + (recipe.grading_highlights.lum / 100.0 * 0.2 * w_hi);
+        let l_shift = (recipe.grading_shadows.lum / 100.0 * 0.28 * w_sh)
+            + (recipe.grading_midtones.lum / 100.0 * 0.28 * w_mid)
+            + (recipe.grading_highlights.lum / 100.0 * 0.28 * w_hi);
         r += g_sh.0 * w_sh + g_mid.0 * w_mid + g_hi.0 * w_hi + l_shift;
         g += g_sh.1 * w_sh + g_mid.1 * w_mid + g_hi.1 * w_hi + l_shift;
         b += g_sh.2 * w_sh + g_mid.2 * w_mid + g_hi.2 * w_hi + l_shift;
@@ -1108,7 +1115,7 @@ pub fn render_recipe_on_image(
             px[2] = nb;
         });
 
-        let local_detail = (adj.clarity * 0.5 + adj.sharpness * 0.5) / 100.0;
+        let local_detail = (adj.clarity * 0.7 + adj.sharpness * 0.7) / 100.0;
         if local_detail.abs() > 0.005 {
             let rad = if adj.clarity.abs() > adj.sharpness.abs() { 3 } else { 1 };
             let blurred = separable_blur_rgb(w, h, &rgb, rad);
@@ -1129,7 +1136,7 @@ pub fn render_recipe_on_image(
     if local_contrast.abs() > 0.01 {
         let blur_rad = ((w.min(h) as f32 * 0.008).round() as usize).clamp(2, 18);
         let blurred = separable_blur_rgb(w, h, &rgb, blur_rad);
-        let amt = local_contrast * 0.55;
+        let amt = local_contrast * 0.80;
         rgb.par_iter_mut().enumerate().for_each(|(i, v)| {
             let detail = *v - blurred[i];
             *v = (*v + detail * amt).clamp(0.0, 1.0);
@@ -1141,7 +1148,7 @@ pub fn render_recipe_on_image(
             .round()
             .clamp(3.0, 28.0) as usize;
         let blurred = separable_blur_rgb(w, h, &rgb, glow_rad);
-        let amt = (recipe.glow_amount / 100.0) * 0.65;
+        let amt = (recipe.glow_amount / 100.0) * 0.91;
         rgb.par_iter_mut().enumerate().for_each(|(i, v)| {
             // Soft screen/Orton glow blend
             let gval = blurred[i];
@@ -1154,7 +1161,7 @@ pub fn render_recipe_on_image(
     if recipe.sharpen_amount > 0.5 {
         let rad = (recipe.sharpen_radius.round() as usize).clamp(1, 5);
         let blurred = separable_blur_rgb(w, h, &rgb, rad);
-        let amount = (recipe.sharpen_amount / 100.0) * 1.15;
+        let amount = (recipe.sharpen_amount / 100.0) * 1.61;
         let mask_thresh = (recipe.sharpen_masking / 100.0) * 0.08;
         rgb.par_chunks_mut(3).enumerate().for_each(|(i, px)| {
             let dr = px[0] - blurred[i * 3];
@@ -1177,7 +1184,7 @@ pub fn render_recipe_on_image(
     let vig_mid = recipe.vignette_midpoint / 100.0;
     let vig_round = recipe.vignette_roundness / 100.0; // -1 (rect) .. +1 (circle)
     let vig_feather = (recipe.vignette_feather / 100.0).max(0.08);
-    let grain_amt = (recipe.grain_amount / 100.0) * 0.14;
+    let grain_amt = (recipe.grain_amount / 100.0) * 0.20;
     let grain_scale = 1.0 - (recipe.grain_size / 100.0).clamp(0.0, 1.0) * 0.65;
     let grain_rough = 0.5 + (recipe.grain_roughness / 100.0).clamp(0.0, 1.0) * 1.1;
     let bw = recipe.bw_enabled;
@@ -1205,7 +1212,7 @@ pub fn render_recipe_on_image(
                     let edge0 = vig_mid * 0.9;
                     let edge1 = edge0 + vig_feather * 0.95;
                     let v = smoothstep(edge0, edge1, dist);
-                    let factor = (1.0 + vig_amt * v * 0.85).max(0.0);
+                    let factor = (1.0 + vig_amt * v * 1.19).max(0.0);
                     r *= factor;
                     g *= factor;
                     b *= factor;

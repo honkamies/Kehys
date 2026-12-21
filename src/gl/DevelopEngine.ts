@@ -240,31 +240,31 @@ void main() {
   // Exposure
   col *= exp2(u_exposure);
 
-  // Brilliance AI
+  // Brilliance AI (+40% headroom)
   if (u_brilliance > 0.001) {
     float l0 = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-    float lift = u_brilliance * 0.28 * pow(1.0 - l0, 2.0);
-    float hiGuard = u_brilliance * 0.12 * pow(l0, 3.0);
-    col = (col + lift - hiGuard) * (1.0 + u_brilliance * 0.08);
+    float lift = u_brilliance * 0.39 * pow(1.0 - l0, 2.0);
+    float hiGuard = u_brilliance * 0.17 * pow(l0, 3.0);
+    col = (col + lift - hiGuard) * (1.0 + u_brilliance * 0.11);
   }
 
-  // Highlights / Shadows / Whites / Blacks
+  // Highlights / Shadows / Whites / Blacks (+40% headroom)
   float lum = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
   float sw = pow(1.0 - lum, 2.0);
   float hw = lum * lum;
   float bw = pow(1.0 - lum, 4.0);
   float ww = pow(lum, 3.0);
-  float toneDelta = u_shadows * 0.52 * sw + u_highlights * 0.48 * hw + u_blacks * 0.28 * bw + u_whites * 0.30 * ww;
+  float toneDelta = u_shadows * 0.73 * sw + u_highlights * 0.67 * hw + u_blacks * 0.39 * bw + u_whites * 0.42 * ww;
   col += toneDelta;
 
-  // Dehaze
+  // Dehaze (+40% headroom)
   if (abs(u_dehaze) > 0.001) {
-    float dh = u_dehaze * 0.38;
+    float dh = u_dehaze * 0.53;
     col = (col - dh * 0.22) * (1.0 + dh * 0.45);
   }
 
-  // Contrast
-  col = (col - 0.5) * (1.0 + u_contrast * 0.85) + 0.5;
+  // Contrast (+40% headroom)
+  col = (col - 0.5) * (1.0 + u_contrast * 1.19) + 0.5;
   col = clamp(col, 0.0, 1.0);
 
   // Tone Curve LUT
@@ -272,11 +272,12 @@ void main() {
   col.g = texture(u_curveLut, vec2(col.g, 0.5)).g;
   col.b = texture(u_curveLut, vec2(col.b, 0.5)).b;
 
-  // Vibrance & Saturation
+  // Vibrance & Saturation (+40% headroom)
   float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
   float curSat = max(max(col.r, col.g), col.b) - min(min(col.r, col.g), col.b);
-  float vibBoost = (u_vibrance + u_brilliance * 0.22) * max(0.0, 1.0 - curSat);
-  float totSat = max(0.0, 1.0 + u_saturation + vibBoost);
+  float vibBoost = (u_vibrance * 1.4 + u_brilliance * 0.31) * max(0.0, 1.0 - curSat);
+  float satAdj = u_saturation >= 0.0 ? u_saturation * 1.4 : u_saturation;
+  float totSat = max(0.0, 1.0 + satAdj + vibBoost);
   col = mix(vec3(l2), col, totSat);
 
   // 8-band HSL Selective Color
@@ -293,9 +294,9 @@ void main() {
       float wt = max(0.0, 1.0 - d / 0.11);
       if (wt > 0.0) {
         float w2 = wt * wt * (3.0 - 2.0 * wt);
-        dh += u_hsl[i].x * 0.08 * w2;
-        ds += u_hsl[i].y * w2;
-        dl += u_hsl[i].z * 0.35 * w2;
+        dh += u_hsl[i].x * 0.11 * w2;
+        ds += (u_hsl[i].y >= 0.0 ? u_hsl[i].y * 1.4 : u_hsl[i].y) * w2;
+        dl += u_hsl[i].z * 0.49 * w2;
       }
     }
     hsl.x = fract(hsl.x + dh);
@@ -429,22 +430,22 @@ void main() {
 
   vec3 col = base;
   if (alpha > 0.001) {
-    col.r *= 1.0 + u_temp * 0.25 + u_tint * 0.08;
-    col.g *= 1.0 - u_tint * 0.12;
-    col.b *= 1.0 - u_temp * 0.25 + u_tint * 0.08;
+    col.r *= 1.0 + u_temp * 0.35 + u_tint * 0.11;
+    col.g *= 1.0 - u_tint * 0.17;
+    col.b *= 1.0 - u_temp * 0.35 + u_tint * 0.11;
 
     col *= exp2(u_exposure);
 
     float lum = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-    col += u_shadows * 0.55 * pow(1.0 - lum, 2.0);
-    col += u_highlights * 0.45 * lum * lum;
+    col += u_shadows * 0.77 * pow(1.0 - lum, 2.0);
+    col += u_highlights * 0.63 * lum * lum;
 
     if (abs(u_dehaze) > 0.001) {
-      float dh = u_dehaze * 0.35;
+      float dh = u_dehaze * 0.49;
       col = (col - dh * 0.25) * (1.0 + dh * 0.45);
     }
 
-    col = (col - 0.5) * (1.0 + u_contrast * 0.85) + 0.5;
+    col = (col - 0.5) * (1.0 + u_contrast * 1.19) + 0.5;
 
     if (abs(u_clarity) > 0.005 || abs(u_sharpness) > 0.005) {
       vec3 blur = (
@@ -453,11 +454,12 @@ void main() {
         texture(u_prev, v_uv + vec2(0.0, u_texelSize.y) * 3.0).rgb +
         texture(u_prev, v_uv - vec2(0.0, u_texelSize.y) * 3.0).rgb
       ) * 0.25;
-      col += (base - blur) * (u_clarity * 0.5 + u_sharpness * 0.5);
+      col += (base - blur) * (u_clarity * 0.7 + u_sharpness * 0.7);
     }
 
     float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(vec3(l2), col, max(0.0, 1.0 + u_saturation));
+    float lSat = u_saturation >= 0.0 ? u_saturation * 1.4 : u_saturation;
+    col = mix(vec3(l2), col, max(0.0, 1.0 + lSat));
     col = mix(base, clamp(col, 0.0, 1.0), alpha);
   }
 
@@ -531,27 +533,27 @@ void main() {
 
   vec3 col = texture(u_edited, v_uv).rgb;
 
-  // Clarity / Texture / Dynamic Contrast
+  // Clarity / Texture / Dynamic Contrast (+40% headroom)
   if (abs(u_localContrast) > 0.005) {
     vec3 blur = sampleBlur(u_edited, v_uv, 6.0);
-    col = clamp(col + (col - blur) * u_localContrast * 0.58, 0.0, 1.0);
+    col = clamp(col + (col - blur) * u_localContrast * 0.80, 0.0, 1.0);
   }
 
-  // Orton Glow
+  // Orton Glow (+40% headroom)
   if (u_glowAmount > 0.005) {
     vec3 g = sampleBlur(u_edited, v_uv, 4.0 + u_glowRadius * 14.0);
     vec3 screen = 1.0 - (1.0 - col) * (1.0 - g);
-    col = mix(col, screen, u_glowAmount * 0.65);
+    col = mix(col, screen, u_glowAmount * 0.91);
   }
 
-  // Edge-Masked Unsharp Mask Sharpening
+  // Edge-Masked Unsharp Mask Sharpening (+40% headroom)
   if (u_sharpenAmount > 0.005) {
     vec3 blur = sampleBlur(u_edited, v_uv, u_sharpenRadius * 1.35);
     vec3 diff = col - blur;
     float edge = (abs(diff.r) + abs(diff.g) + abs(diff.b)) * 0.3333;
     float thresh = u_sharpenMasking * 0.08;
     float m = thresh > 1e-4 ? smoothstep(thresh * 0.5, thresh * 2.0, edge) : 1.0;
-    col = clamp(col + diff * u_sharpenAmount * 1.15 * m, 0.0, 1.0);
+    col = clamp(col + diff * u_sharpenAmount * 1.61 * m, 0.0, 1.0);
   }
 
   // B&W Conversion
@@ -560,7 +562,7 @@ void main() {
     col = vec3(l);
   }
 
-  // Vignette (with Roundness parity to Rust pipeline)
+  // Vignette (with Roundness parity to Rust pipeline, +40% headroom)
   if (abs(u_vigAmount) > 0.005) {
     float pExp = 2.0 + max(0.0, -u_vigRound) * 3.0;
     float aScale = pow(max(0.1, u_outAspect), max(0.0, u_vigRound) * 0.5);
@@ -570,16 +572,16 @@ void main() {
     float e0 = u_vigMid * 0.9;
     float e1 = e0 + max(0.08, u_vigFeather) * 0.95;
     float v = smoothstep(e0, e1, dist);
-    col *= max(0.0, 1.0 + u_vigAmount * v * 0.85);
+    col *= max(0.0, 1.0 + u_vigAmount * v * 1.19);
   }
 
-  // Film Grain (with Size & Roughness parity to Rust pipeline)
+  // Film Grain (with Size & Roughness parity to Rust pipeline, +40% headroom)
   if (u_grainAmount > 0.002) {
     float scale = mix(1.0, 0.35, u_grainSize);
     float rough = 0.5 + clamp(u_grainRough, 0.0, 1.0) * 1.1;
     float n = (hash12(floor(gl_FragCoord.xy * scale)) - 0.5) * 2.0;
     float shaped = sign(n) * pow(abs(n), max(0.2, 2.0 - min(rough, 1.8)));
-    col += shaped * u_grainAmount * 0.14;
+    col += shaped * u_grainAmount * 0.20;
   }
 
   col = clamp(col, 0.0, 1.0);
@@ -642,7 +644,7 @@ const HSL_ORDER: HslBand[] = [
 ];
 
 function hslWheelTint(hueDeg: number, sat: number): [number, number, number] {
-  const s = Math.min(1, Math.max(0, sat / 100)) * 0.35;
+  const s = Math.min(1, Math.max(0, sat / 100)) * 0.49;
   const h = (((hueDeg / 360) % 1) + 1) % 1;
   const q = 1;
   const p = 0;
@@ -1102,8 +1104,8 @@ export class DevelopEngine {
       gl.uniform1f(this.getBaseLoc('u_denoiseLuma'), recipe.denoiseLuma / 100);
       gl.uniform1f(this.getBaseLoc('u_denoiseColor'), recipe.denoiseColor / 100);
 
-      gl.uniform1f(this.getBaseLoc('u_temp'), (recipe.temperature / 100) * 0.28);
-      gl.uniform1f(this.getBaseLoc('u_tint'), (recipe.tint / 100) * 0.22);
+      gl.uniform1f(this.getBaseLoc('u_temp'), (recipe.temperature / 100) * 0.39);
+      gl.uniform1f(this.getBaseLoc('u_tint'), (recipe.tint / 100) * 0.31);
       gl.uniform1f(this.getBaseLoc('u_exposure'), recipe.exposure);
       gl.uniform1f(this.getBaseLoc('u_contrast'), recipe.contrast / 100);
       gl.uniform1f(this.getBaseLoc('u_highlights'), recipe.highlights / 100);
@@ -1134,21 +1136,21 @@ export class DevelopEngine {
         shT[0],
         shT[1],
         shT[2],
-        (recipe.gradingShadows.lum / 100) * 0.2
+        (recipe.gradingShadows.lum / 100) * 0.28
       );
       gl.uniform4f(
         this.getBaseLoc('u_gradeMid'),
         midT[0],
         midT[1],
         midT[2],
-        (recipe.gradingMidtones.lum / 100) * 0.2
+        (recipe.gradingMidtones.lum / 100) * 0.28
       );
       gl.uniform4f(
         this.getBaseLoc('u_gradeHi'),
         hiT[0],
         hiT[1],
         hiT[2],
-        (recipe.gradingHighlights.lum / 100) * 0.2
+        (recipe.gradingHighlights.lum / 100) * 0.28
       );
       gl.uniform1f(
         this.getBaseLoc('u_gradeBal'),
