@@ -164,11 +164,12 @@ Why this beats plain Python (and pure-Rust UI):
 - [x] **Export Presets Save/Load** (`v0.2.9`)
 - [x] **CI/Security (`v0.4.0`)**: Hardened `build.yml` for Windows disk/memory headroom (`CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_INCREMENTAL=0`), added optional macOS signing secret hooks in `release.yml`, SHA-256 verification for GitHub Releases updater assets (`updater.rs`), and SHA-256 recording in Hugging Face `manifest.json` (`models.rs`)
 - [x] **Pro Workflow Suite (`v0.4.0`)**: Named **Snapshots & History Stack** (stored in `.kehys.json`), **Lens Distortion & Lateral CA (R/C, B/Y)** optical corrections in WebGL2 + Rust, **Soft Proofing** matte-paper gamut toggle, **Side-by-Side Compare / Survey View**, **Batch Rename** (moves sidecars, virtual copies & masks), **Keyword/Tags & EXIF Search**, **XMP Sidecar Export/Import** (`crs:*`), and **PNG/Logo Image Watermark** export
+- [x] **Color, Watermarks & Auto-Mask (`v0.4.1`)**: Edge-aware **Auto-Mask** brush (WebGL2 + Rust export parity), embedded ICC v2 **sRGB / Display P3 / Adobe RGB** `APP2` profiles on JPEG export, PNG `tEXt` camera/software metadata chunk on export, and PNG/JPEG logo watermark compositing on **16-bit TIFF** (`tiff16`)
 - [ ] **Remaining Long-Term / External Items**:
-  - Paid Authenticode (Windows) / Apple Developer code signing certificates (CI hooks ready)
-  - Linear-light scene-referred RAW pipeline, ICC Display P3 / Adobe RGB profile embedding & non-JPEG EXIF embedding
+  - Paid Authenticode (Windows) / Apple Developer code signing certificates (CI env hooks ready)
+  - Linear-light scene-referred RAW pipeline
   - Full LensFun camera/lens profile database & auto-correction
-  - True TTF/OTF font watermark rendering (PNG logo + bitmap text currently supported)
-  - Auto-Mask edge-aware brush, GPU full-res tiled export, and live QA across real CR2/CR3/NEF/ARW/DNG files + ONNX GPU models
+  - True TTF/OTF font watermark rendering (bitmap text + PNG/JPEG logo supported now)
+  - GPU full-res tiled export and live QA across real CR2/CR3/NEF/ARW/DNG files + ONNX GPU models
   - Refactoring monolithic `DevelopViewport.tsx` & `DevelopRightPanel.tsx` into smaller modules
 - [x] **Windows Installer Packaging**: Built `Kehys RAW_0.1.0_x64-setup.exe` (10.28 MiB NSIS) & `Kehys RAW_0.1.0_x64_en-US.msi` (15.13 MiB) + automated GitHub Releases workflow (`.github/workflows/release.yml`) for Windows x64 + macOS Apple Silicon & Intel `.dmg`

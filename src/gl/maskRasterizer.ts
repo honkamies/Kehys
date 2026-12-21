@@ -15,7 +15,8 @@ export function rasterizeSpatialMask(
   width: number,
   height: number,
   aiMaskImages: Map<string, HTMLImageElement>,
-  aspect: number
+  aspect: number,
+  baseSampleCanvas?: HTMLCanvasElement | null
 ): Uint8Array {
   const buf = new Float32Array(width * height);
   let hasSpatial = false;
@@ -73,7 +74,72 @@ export function rasterizeSpatialMask(
     } else if (comp.shape.kind === 'brush' && ctx) {
       ctx.clearRect(0, 0, width, height);
       const minDim = Math.min(width, height);
+      let refData: Uint8ClampedArray | null = null;
+      let refW = 0;
+      let refH = 0;
+      const needsAuto = comp.shape.strokes.some((s) => s.autoMask);
+      if (needsAuto && baseSampleCanvas && baseSampleCanvas.width > 0 && baseSampleCanvas.height > 0) {
+        const sctx = baseSampleCanvas.getContext('2d', { willReadFrequently: true });
+        if (sctx) {
+          refW = baseSampleCanvas.width;
+          refH = baseSampleCanvas.height;
+          refData = sctx.getImageData(0, 0, refW, refH).data;
+        }
+      }
+
       for (const stroke of comp.shape.strokes) {
+        if (stroke.autoMask && refData && stroke.points.length > 0) {
+          // Edge-aware Auto-Mask brush dabbing directly into compBuf
+          const p0 = stroke.points[0];
+          const sx0 = Math.min(refW - 1, Math.max(0, Math.round(p0.x * (refW - 1))));
+          const sy0 = Math.min(refH - 1, Math.max(0, Math.round(p0.y * (refH - 1))));
+          const ri0 = (sy0 * refW + sx0) * 4;
+          const rr = refData[ri0] / 255;
+          const rg = refData[ri0 + 1] / 255;
+          const rb = refData[ri0 + 2] / 255;
+
+          const r = Math.max(0.002, stroke.radius);
+          const inner = r * (1 - Math.min(0.98, Math.max(0, stroke.feather)));
+          const flow = Math.min(1, Math.max(0.05, stroke.flow));
+          const rPx = Math.ceil(r * minDim);
+          const minS = Math.min(aspect, 1);
+          const maxS = Math.max(aspect, 1);
+
+          for (const pt of stroke.points) {
+            const cx = Math.floor(pt.x * width);
+            const cy = Math.floor(pt.y * height);
+            const y0 = Math.max(0, cy - rPx);
+            const y1 = Math.min(height - 1, cy + rPx);
+            const x0 = Math.max(0, cx - rPx);
+            const x1 = Math.min(width - 1, cx + rPx);
+            for (let y = y0; y <= y1; y++) {
+              const ny = (y + 0.5) / height;
+              const ry = Math.min(refH - 1, Math.max(0, Math.floor(ny * refH)));
+              for (let x = x0; x <= x1; x++) {
+                const nx = (x + 0.5) / width;
+                const d = Math.hypot((nx - pt.x) * minS, (ny - pt.y) / maxS);
+                if (d >= r) continue;
+                const rx = Math.min(refW - 1, Math.max(0, Math.floor(nx * refW)));
+                const pi = (ry * refW + rx) * 4;
+                const cdist = Math.hypot(
+                  refData[pi] / 255 - rr,
+                  refData[pi + 1] / 255 - rg,
+                  refData[pi + 2] / 255 - rb
+                );
+                const fall = (1 - smoothstep(inner, r, d)) * (1 - smoothstep(0.06, 0.24, cdist));
+                if (fall <= 0.002) continue;
+                const idx = y * width + x;
+                if (stroke.erase) {
+                  compBuf[idx] = Math.max(0, compBuf[idx] - fall * flow);
+                } else {
+                  compBuf[idx] = Math.min(1, compBuf[idx] + fall * flow * (1 - compBuf[idx]));
+                }
+              }
+            }
+          }
+          continue;
+        }
+
         const radPx = Math.max(2, stroke.radius * minDim);
         const innerR = radPx * (1 - Math.min(0.98, Math.max(0, stroke.feather)));
         ctx.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over';
@@ -94,7 +160,8 @@ export function rasterizeSpatialMask(
       ctx.globalCompositeOperation = 'source-over';
       const imgData = ctx.getImageData(0, 0, width, height).data;
       for (let i = 0; i < width * height; i++) {
-        compBuf[i] = imgData[i * 4 + 3] / 255;
+        // Combine normal strokes (in canvas) with any Auto-Mask strokes already accumulated in compBuf
+        compBuf[i] = Math.min(1, compBuf[i] + imgData[i * 4 + 3] / 255);
       }
     } else if (comp.shape.kind === 'ai_mask' && ctx) {
       const img = aiMaskImages.get(comp.shape.maskId);

@@ -182,6 +182,7 @@ interface AppState {
   brushRadius: number;
   brushFeather: number;
   brushFlow: number;
+  brushAutoMask: boolean;
   showMaskOverlay: boolean;
   showClipping: boolean;
   softProof: boolean;
@@ -271,7 +272,7 @@ interface AppState {
   bumpMaskRefresh: () => void;
 
   setActiveTool: (tool: ActiveTool) => void;
-  setBrushParams: (p: { radius?: number; feather?: number; flow?: number }) => void;
+  setBrushParams: (p: { radius?: number; feather?: number; flow?: number; autoMask?: boolean }) => void;
   setShowMaskOverlay: (v: boolean) => void;
   setShowClipping: (v: boolean) => void;
   setSoftProof: (v: boolean) => void;
@@ -361,6 +362,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   brushRadius: 0.06,
   brushFeather: 0.5,
   brushFlow: 0.85,
+  brushAutoMask: false,
   showMaskOverlay: false,
   showClipping: false,
   softProof: false,
@@ -1324,6 +1326,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       brushRadius: p.radius ?? s.brushRadius,
       brushFeather: p.feather ?? s.brushFeather,
       brushFlow: p.flow ?? s.brushFlow,
+      brushAutoMask: p.autoMask ?? s.brushAutoMask,
     })),
   setShowMaskOverlay: (v) => set({ showMaskOverlay: v }),
   setShowClipping: (v) => set({ showClipping: v }),

@@ -55,6 +55,7 @@ export interface BrushStroke {
   feather: number;  // 0..1
   flow: number;     // 0..1
   erase: boolean;
+  autoMask?: boolean;
 }
 
 export type MaskBlendOp = 'add' | 'subtract' | 'intersect';

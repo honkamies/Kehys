@@ -59,6 +59,7 @@ export const DevelopViewport: React.FC = () => {
     brushRadius,
     brushFeather,
     brushFlow,
+    brushAutoMask,
     showMaskOverlay,
     setShowMaskOverlay,
     showClipping,
@@ -766,6 +767,7 @@ export const DevelopViewport: React.FC = () => {
             feather: brushFeather,
             flow: brushFlow,
             erase: isErase,
+            autoMask: brushAutoMask,
           });
         }
         return r;

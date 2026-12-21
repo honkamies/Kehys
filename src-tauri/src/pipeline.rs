@@ -527,6 +527,17 @@ fn evaluate_mask_layer(
                     let inner = r * (1.0 - stroke.feather.clamp(0.0, 0.98));
                     let flow = stroke.flow.clamp(0.05, 1.0);
                     let r_px = (r * (w.min(h) as f32)).ceil() as isize;
+                    // Auto-Mask edge-aware color reference sampled from first stroke point
+                    let ref_rgb = if stroke.auto_mask {
+                        stroke.points.first().map(|p0| {
+                            let sx = ((p0.x * w as f32) as usize).min(w - 1);
+                            let sy = ((p0.y * h as f32) as usize).min(h - 1);
+                            let si = (sy * w + sx) * 3;
+                            (rgb[si], rgb[si + 1], rgb[si + 2])
+                        })
+                    } else {
+                        None
+                    };
 
                     for pt in &stroke.points {
                         let cx = (pt.x * w as f32) as isize;
@@ -544,8 +555,16 @@ fn evaluate_mask_layer(
                                 let dy = (ny - pt.y) / aspect.max(1.0);
                                 let d = (dx * dx + dy * dy).sqrt();
                                 if d < r {
-                                    let fall = 1.0 - smoothstep(inner, r, d);
+                                    let mut fall = 1.0 - smoothstep(inner, r, d);
                                     let idx = y * w + x;
+                                    if let Some((rr, rg, rb)) = ref_rgb {
+                                        let pi = idx * 3;
+                                        let cdist = ((rgb[pi] - rr).powi(2)
+                                            + (rgb[pi + 1] - rg).powi(2)
+                                            + (rgb[pi + 2] - rb).powi(2))
+                                        .sqrt();
+                                        fall *= 1.0 - smoothstep(0.06, 0.24, cdist);
+                                    }
                                     if stroke.erase {
                                         comp_alpha[idx] = (comp_alpha[idx] - fall * flow).max(0.0);
                                     } else {

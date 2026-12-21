@@ -368,10 +368,66 @@ fn draw_watermark_rgb8(img: &mut RgbImage, cfg: &ExportConfig) {
     }
 }
 
+fn draw_watermark_logo_rgb16(
+    img: &mut image::ImageBuffer<Rgb<u16>, Vec<u16>>,
+    cfg: &ExportConfig,
+) {
+    let lp = cfg.watermark_logo_path.trim();
+    if lp.is_empty() {
+        return;
+    }
+    let Ok(logo_dyn) = image::open(lp) else {
+        return;
+    };
+    let (w, h) = img.dimensions();
+    let target_w = ((w.min(h) as f32) * (cfg.watermark_size.clamp(8, 200) as f32 / 140.0))
+        .round()
+        .clamp(24.0, (w / 2).max(24) as f32) as u32;
+    let logo_rgba = logo_dyn
+        .resize(target_w, target_w, FilterType::Lanczos3)
+        .to_rgba8();
+    let (lw, lh) = logo_rgba.dimensions();
+    let margin = (w.min(h) / 36).max(16);
+    let (x0, y0) = match cfg.watermark_position.as_str() {
+        "top_left" => (margin, margin),
+        "top_right" => (w.saturating_sub(lw + margin), margin),
+        "bottom_left" => (margin, h.saturating_sub(lh + margin)),
+        "center" => (w.saturating_sub(lw) / 2, h.saturating_sub(lh) / 2),
+        _ => (w.saturating_sub(lw + margin), h.saturating_sub(lh + margin)),
+    };
+    let opacity = (cfg.watermark_opacity / 100.0).clamp(0.05, 1.0);
+    for ly in 0..lh {
+        let dy = y0 + ly;
+        if dy >= h {
+            continue;
+        }
+        for lx in 0..lw {
+            let dx = x0 + lx;
+            if dx >= w {
+                continue;
+            }
+            let sp = logo_rgba.get_pixel(lx, ly);
+            let a = (sp[3] as f32 / 255.0) * opacity;
+            if a <= 0.005 {
+                continue;
+            }
+            let dp = img.get_pixel_mut(dx, dy);
+            *dp = Rgb([
+                (dp[0] as f32 * (1.0 - a) + (sp[0] as f32 * 257.0) * a) as u16,
+                (dp[1] as f32 * (1.0 - a) + (sp[1] as f32 * 257.0) * a) as u16,
+                (dp[2] as f32 * (1.0 - a) + (sp[2] as f32 * 257.0) * a) as u16,
+            ]);
+        }
+    }
+}
+
 fn draw_watermark_rgb16(
     img: &mut image::ImageBuffer<Rgb<u16>, Vec<u16>>,
     cfg: &ExportConfig,
 ) {
+    if !cfg.watermark_logo_path.trim().is_empty() {
+        draw_watermark_logo_rgb16(img, cfg);
+    }
     let text = cfg.watermark_text.trim();
     if text.is_empty() {
         return;
@@ -524,11 +580,171 @@ pub fn export_single_photo(
     }
     draw_watermark_rgb8(&mut img8, cfg);
 
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg() & 0xEDB8_8320;
+            crc = (crc >> 1) ^ mask;
+        }
+    }
+    !crc
+}
+
+/// Inserts a valid PNG `tEXt` chunk right before `IEND` so camera/software metadata travels into PNG exports.
+fn inject_png_text_chunk(png: &[u8], keyword: &str, value: &str) -> Vec<u8> {
+    if png.len() < 12 || &png[0..8] != b"\x89PNG\r\n\x1a\n" || value.is_empty() {
+        return png.to_vec();
+    }
+    // Locate IEND chunk (always the final 12 bytes in valid PNGs)
+    let iend_pos = png.len().saturating_sub(12);
+    if &png[iend_pos + 4..iend_pos + 8] != b"IEND" {
+        return png.to_vec();
+    }
+    let mut payload = Vec::with_capacity(keyword.len() + 1 + value.len());
+    payload.extend_from_slice(keyword.as_bytes());
+    payload.push(0);
+    payload.extend_from_slice(value.as_bytes());
+
+    let mut chunk_body = Vec::with_capacity(4 + payload.len());
+    chunk_body.extend_from_slice(b"tEXt");
+    chunk_body.extend_from_slice(&payload);
+    let crc = crc32_ieee(&chunk_body);
+
+    let mut out = Vec::with_capacity(png.len() + 12 + payload.len());
+    out.extend_from_slice(&png[..iend_pos]);
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(&chunk_body);
+    out.extend_from_slice(&crc.to_be_bytes());
+    out.extend_from_slice(&png[iend_pos..]);
+    out
+}
+
+/// Builds a minimal valid ICC v2 matrix+TRC RGB profile for `srgb`, `display_p3`, or `adobe_rgb`
+/// and wraps it as a JPEG APP2 `ICC_PROFILE\0\x01\x01` segment.
+fn build_jpeg_icc_app2_segment(color_space: &str) -> Vec<u8> {
+    let (desc, r_xyz, g_xyz, b_xyz, gamma_fixed) = match color_space {
+        "display_p3" => (
+            "Display P3",
+            (0.5151f32, 0.2412f32, -0.0011f32),
+            (0.2920f32, 0.6922f32, 0.0419f32),
+            (0.1571f32, 0.0666f32, 0.7841f32),
+            563u16, // ~2.2
+        ),
+        "adobe_rgb" => (
+            "Adobe RGB (1998)",
+            (0.6097f32, 0.3111f32, 0.0195f32),
+            (0.2053f32, 0.6257f32, 0.0609f32),
+            (0.1492f32, 0.0632f32, 0.7446f32),
+            563u16, // 2.1992
+        ),
+        _ => (
+            "sRGB IEC61966-2.1",
+            (0.4360f32, 0.2225f32, 0.0139f32),
+            (0.3851f32, 0.7169f32, 0.0971f32),
+            (0.1431f32, 0.0606f32, 0.7141f32),
+            563u16, // ~2.2
+        ),
+    };
+    let s15f16 = |v: f32| -> [u8; 4] { ((v * 65536.0).round() as i32).to_be_bytes() };
+    let write_xyz = |xyz: (f32, f32, f32)| -> Vec<u8> {
+        let mut v = Vec::with_capacity(20);
+        v.extend_from_slice(b"XYZ \0\0\0\0");
+        v.extend_from_slice(&s15f16(xyz.0));
+        v.extend_from_slice(&s15f16(xyz.1));
+        v.extend_from_slice(&s15f16(xyz.2));
+        v
+    };
+    let desc_bytes = desc.as_bytes();
+    let mut desc_tag = Vec::new();
+    desc_tag.extend_from_slice(b"desc\0\0\0\0");
+    desc_tag.extend_from_slice(&((desc_bytes.len() + 1) as u32).to_be_bytes());
+    desc_tag.extend_from_slice(desc_bytes);
+    desc_tag.push(0);
+    desc_tag.extend_from_slice(&[0u8; 11]); // minimal trailer
+    while desc_tag.len() % 4 != 0 {
+        desc_tag.push(0);
+    }
+    let mut wtpt = write_xyz((0.9505, 1.0, 1.0890));
+    wtpt.truncate(20);
+    let r_tag = write_xyz(r_xyz);
+    let g_tag = write_xyz(g_xyz);
+    let b_tag = write_xyz(b_xyz);
+    let mut trc_tag = Vec::with_capacity(16);
+    trc_tag.extend_from_slice(b"curv\0\0\0\0");
+    trc_tag.extend_from_slice(&1u32.to_be_bytes());
+    trc_tag.extend_from_slice(&gamma_fixed.to_be_bytes());
+    trc_tag.extend_from_slice(&[0u8, 0u8]);
+
+    // Header (128) + tag count (4) + 6 tags * 12 (72) = 204
+    let mut icc = vec![0u8; 204];
+    let mut offsets = Vec::new();
+    let tags: [(&[u8; 4], &[u8]); 8] = [
+        (b"desc", &desc_tag),
+        (b"wtpt", &wtpt),
+        (b"rXYZ", &r_tag),
+        (b"gXYZ", &g_tag),
+        (b"bXYZ", &b_tag),
+        (b"rTRC", &trc_tag),
+        (b"gTRC", &trc_tag),
+        (b"bTRC", &trc_tag),
+    ];
+    icc.resize(128 + 4 + tags.len() * 12, 0);
+    let mut data_off = icc.len();
+    for (sig, data) in &tags {
+        if *sig == b"gTRC" || *sig == b"bTRC" {
+            // Reuse rTRC bytes
+            let prev: (u32, u32) = offsets[5];
+            offsets.push(prev);
+        } else {
+            offsets.push((data_off as u32, data.len() as u32));
+            icc.extend_from_slice(data);
+            data_off += data.len();
+        }
+    }
+    let total_len = icc.len() as u32;
+    icc[0..4].copy_from_slice(&total_len.to_be_bytes());
+    icc[8..12].copy_from_slice(&[2, 0x10, 0, 0]); // ICC v2.1
+    icc[12..16].copy_from_slice(b"mntr");
+    icc[16..20].copy_from_slice(b"RGB ");
+    icc[20..24].copy_from_slice(b"XYZ ");
+    icc[36..40].copy_from_slice(b"acsp");
+    icc[68..72].copy_from_slice(&s15f16(0.9642));
+    icc[72..76].copy_from_slice(&s15f16(1.0));
+    icc[76..80].copy_from_slice(&s15f16(0.8249));
+    icc[128..132].copy_from_slice(&(tags.len() as u32).to_be_bytes());
+    for (i, (sig, _)) in tags.iter().enumerate() {
+        let base = 132 + i * 12;
+        icc[base..base + 4].copy_from_slice(*sig);
+        icc[base + 4..base + 8].copy_from_slice(&offsets[i].0.to_be_bytes());
+        icc[base + 8..base + 12].copy_from_slice(&offsets[i].1.to_be_bytes());
+    }
+
+    let payload_len = 14 + icc.len();
+    let mut app2 = Vec::with_capacity(4 + payload_len);
+    app2.extend_from_slice(&[0xFF, 0xE2]);
+    app2.extend_from_slice(&((payload_len + 2) as u16).to_be_bytes());
+    app2.extend_from_slice(b"ICC_PROFILE\0\x01\x01");
+    app2.extend_from_slice(&icc);
+    app2
+}
+
     match cfg.format.as_str() {
         "png" => {
+            let mut png_buf = std::io::Cursor::new(Vec::new());
             DynamicImage::ImageRgb8(img8)
-                .save_with_format(&out_path, ImageFormat::Png)
-                .map_err(|e| format!("PNG save failed: {}", e))?;
+                .write_to(&mut png_buf, ImageFormat::Png)
+                .map_err(|e| format!("PNG encode failed: {}", e))?;
+            let mut bytes = png_buf.into_inner();
+            if cfg.keep_metadata {
+                let summary = format!(
+                    "Kehys RAW | {} | {} | {} | {}",
+                    exif.camera, exif.lens, exif.shutter_speed, exif.iso
+                );
+                bytes = inject_png_text_chunk(&bytes, "Description", &summary);
+            }
+            fs::write(&out_path, &bytes).map_err(|e| format!("PNG save failed: {}", e))?;
         }
         "tiff8" => {
             DynamicImage::ImageRgb8(img8)
@@ -549,6 +765,9 @@ pub fn export_single_photo(
             enc.encode_image(&img8)
                 .map_err(|e| format!("JPEG encode failed: {}", e))?;
             let mut bytes = jpeg_buf.into_inner();
+            // Always embed selected ICC profile (sRGB, Display P3, or Adobe RGB)
+            let app2_icc = build_jpeg_icc_app2_segment(&cfg.color_space);
+            bytes = inject_jpeg_app1_segment(&bytes, &app2_icc);
             if cfg.keep_metadata {
                 if let Some(app1) = extract_jpeg_exif_app1_normalized(photo_path) {
                     bytes = inject_jpeg_app1_segment(&bytes, &app1);

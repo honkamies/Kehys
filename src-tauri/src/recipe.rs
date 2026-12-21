@@ -105,6 +105,8 @@ pub struct BrushStroke {
     pub feather: f32,
     pub flow: f32,
     pub erase: bool,
+    #[serde(default)]
+    pub auto_mask: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

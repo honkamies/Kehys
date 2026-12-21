@@ -1339,7 +1339,8 @@ export class DevelopEngine {
     let bytes = this.maskCache.get(key);
     const sz = 512;
     if (!bytes) {
-      bytes = rasterizeSpatialMask(layer, sz, sz, this.aiMaskImages, aspect);
+      this.ensureSampleCanvas();
+      bytes = rasterizeSpatialMask(layer, sz, sz, this.aiMaskImages, aspect, this.sampleCanvas);
       if (this.maskCache.size > 24) this.maskCache.clear();
       this.maskCache.set(key, bytes);
     }

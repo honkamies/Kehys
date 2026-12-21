@@ -92,6 +92,7 @@ export const DevelopRightPanel: React.FC = () => {
     brushRadius,
     brushFeather,
     brushFlow,
+    brushAutoMask,
     setBrushParams,
     showMaskOverlay,
     setShowMaskOverlay,
@@ -1527,6 +1528,14 @@ export const DevelopRightPanel: React.FC = () => {
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase' }}>
                   Mask Layers ({recipe.masks.length})
                 </span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: 'var(--text-2)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={brushAutoMask}
+                    onChange={(e) => setBrushParams({ autoMask: e.target.checked })}
+                  />
+                  Auto-Mask (edge snap)
+                </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: 'var(--text-2)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
