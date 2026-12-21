@@ -6,6 +6,7 @@ import {
   CopyPlus,
   Download,
   FastForward,
+  FolderOpen,
   ScanEye,
   Sliders,
   Sparkles,
@@ -17,6 +18,7 @@ import {
   DEFAULT_EXPORT_CONFIG,
   summarizeExportConfig,
 } from '../../presets/exportPresets';
+import { revealInExplorer } from '../../api/tauri';
 import { useAppStore } from '../../store/appStore';
 
 export const PhotoContextMenu: React.FC = () => {
@@ -38,6 +40,7 @@ export const PhotoContextMenu: React.FC = () => {
     exportWithPrevious,
     focusPeaking,
     setFocusPeaking,
+    setStatusMessage,
   } = useAppStore();
 
   const [presetSubOpen, setPresetSubOpen] = useState(false);
@@ -75,7 +78,10 @@ export const PhotoContextMenu: React.FC = () => {
   const count = paths.length;
 
   const menuW = 248;
-  const menuH = 310;
+  const menuH = 348;
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent || '');
+  const revealLabel = isMac ? 'Reveal in Finder' : 'Reveal in Explorer';
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const left = Math.max(8, Math.min(x, vw - menuW - 8));
@@ -278,6 +284,21 @@ export const PhotoContextMenu: React.FC = () => {
         <ClipboardPaste size={13} style={{ color: 'var(--text-2)', flexShrink: 0 }} />
         <span style={{ flex: 1 }}>Paste Develop Settings</span>
         <span className="ctx-menu-kbd">Ctrl+Shift+V</span>
+      </button>
+
+      <div className="ctx-menu-divider" />
+
+      <button
+        className="ctx-menu-item"
+        onClick={() => {
+          closePhotoContextMenu();
+          revealInExplorer(primaryPath).catch((err) => {
+            setStatusMessage(`Could not open file manager: ${String(err)}`);
+          });
+        }}
+      >
+        <FolderOpen size={13} style={{ color: 'var(--text-2)', flexShrink: 0 }} />
+        <span style={{ flex: 1 }}>{revealLabel}</span>
       </button>
 
       {primaryItem?.isVirtualCopy && (

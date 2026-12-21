@@ -462,6 +462,11 @@ export async function openLogsFolder(): Promise<void> {
   return invoke<void>('cmd_open_logs_folder');
 }
 
+export async function revealInExplorer(path: string): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_reveal_in_explorer', { path });
+}
+
 export async function generateAiMask(params: {
   photoPath: string;
   maskId: string;

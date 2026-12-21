@@ -476,6 +476,44 @@ fn cmd_open_logs_folder() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn cmd_reveal_in_explorer(path: String) -> Result<(), String> {
+    let (real_path, _) = crate::sidecar::split_virtual_path(Path::new(&path));
+    if !real_path.exists() {
+        return Err(format!("File not found: {}", real_path.display()));
+    }
+    let clean = std::fs::canonicalize(&real_path).unwrap_or(real_path);
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let s = clean.to_string_lossy();
+        let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        let safe_path = stripped.replace('"', "");
+        std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", safe_path))
+            .spawn()
+            .map_err(|e| format!("Failed opening Explorer: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("Failed opening Finder: {}", e))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let target = clean.parent().unwrap_or(&clean);
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(|e| format!("Failed opening file manager: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn cmd_export_xmp(path: String) -> Result<String, String> {
     crate::sidecar::export_xmp_sidecar(Path::new(&path))
 }
@@ -733,6 +771,7 @@ pub fn run() {
             cmd_get_log_path,
             cmd_read_recent_logs,
             cmd_open_logs_folder,
+            cmd_reveal_in_explorer,
             cmd_generate_ai_mask,
             cmd_prepare_ai_denoise,
             cmd_export_batch,
