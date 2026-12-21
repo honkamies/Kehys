@@ -23,6 +23,7 @@ import {
   deletePresetFolder,
   deleteUserPreset,
   exportUserPreset,
+  importLightroomPresetFolder,
   importUserPreset,
   movePresetToFolder,
   renamePresetFolder,
@@ -314,9 +315,9 @@ export const PresetsPanel: React.FC = () => {
   const handleImport = async () => {
     try {
       const selected = await open({
-        title: 'Import Kehys Preset (.kehys-preset.json)',
+        title: 'Import Kehys or Lightroom Preset (.json, .xmp, .lrtemplate)',
         multiple: true,
-        filters: [{ name: 'Kehys Preset', extensions: ['json'] }],
+        filters: [{ name: 'Presets', extensions: ['json', 'xmp', 'lrtemplate'] }],
       });
       const files = Array.isArray(selected) ? selected : selected ? [selected] : [];
       if (!files.length) return;
@@ -327,6 +328,22 @@ export const PresetsPanel: React.FC = () => {
       setStatusMessage(`Imported ${files.length} preset file(s).`);
     } catch (err) {
       setStatusMessage(`Import preset failed: ${String(err)}`);
+    }
+  };
+
+  const handleImportLrFolder = async () => {
+    try {
+      const dir = await open({
+        directory: true,
+        multiple: false,
+        title: 'Import Lightroom Preset Pack Folder (.xmp / .lrtemplate)',
+      });
+      if (typeof dir !== 'string') return;
+      const [imported, skipped] = await importLightroomPresetFolder(dir);
+      await refreshUserPresets();
+      setStatusMessage(`Imported ${imported} Lightroom preset(s)${skipped ? ` (${skipped} skipped)` : ''}.`);
+    } catch (err) {
+      setStatusMessage(`Lightroom folder import failed: ${String(err)}`);
     }
   };
 
@@ -372,9 +389,17 @@ export const PresetsPanel: React.FC = () => {
             className="btn"
             style={{ padding: '4px 7px', fontSize: 10.5 }}
             onClick={handleImport}
-            title="Import .kehys-preset.json file(s)"
+            title="Import Kehys (.json) or Lightroom (.xmp / .lrtemplate) preset file(s)"
           >
             <Upload size={12} />
+          </button>
+          <button
+            className="btn"
+            style={{ padding: '4px 7px', fontSize: 10.5 }}
+            onClick={handleImportLrFolder}
+            title="Batch-import an entire Lightroom preset pack folder (.xmp / .lrtemplate)"
+          >
+            <FolderInput size={12} />
           </button>
         </div>
 

@@ -256,7 +256,390 @@ pub fn export_user_preset(id: &str, dest_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn map_xmp_attr(xml: &str, key: &str) -> Option<String> {
+    let needle = format!("crs:{}=\"", key);
+    let start = xml.find(&needle)? + needle.len();
+    let end = xml[start..].find('"')?;
+    Some(xml[start..start + end].trim().to_string())
+}
+
+fn parse_xmp_curve(xml: &str, tag: &str) -> Option<Vec<[f32; 2]>> {
+    let open = format!("<crs:{}>", tag);
+    let close = format!("</crs:{}>", tag);
+    let s = xml.find(&open)? + open.len();
+    let e = xml[s..].find(&close)? + s;
+    let body = &xml[s..e];
+    let mut pts = Vec::new();
+    let mut pos = 0;
+    while let Some(li_s) = body[pos..].find("<rdf:li>") {
+        let content_s = pos + li_s + 8;
+        let Some(li_e) = body[content_s..].find("</rdf:li>") else {
+            break;
+        };
+        let item = body[content_s..content_s + li_e].trim();
+        if let Some((xs, ys)) = item.split_once(',') {
+            if let (Ok(x), Ok(y)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>()) {
+                pts.push([(x / 255.0).clamp(0.0, 1.0), (y / 255.0).clamp(0.0, 1.0)]);
+            }
+        }
+        pos = content_s + li_e + 9;
+    }
+    if pts.len() >= 2 { Some(pts) } else { None }
+}
+
+fn parse_lr_value_map(text: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim().trim_end_matches(',');
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim().to_string();
+            let val = v.trim().trim_matches('"').to_string();
+            if !key.is_empty() && !val.starts_with('{') && !key.contains(' ') {
+                map.insert(key, val);
+            }
+        }
+    }
+    map
+}
+
+fn parse_lr_curve(text: &str, key: &str) -> Option<Vec<[f32; 2]>> {
+    let needle = format!("{} = {{", key);
+    let s = text.find(&needle).or_else(|| {
+        let alt = format!("{}={{", key);
+        text.find(&alt)
+    })?;
+    let brace_s = text[s..].find('{')? + s + 1;
+    let brace_e = text[brace_s..].find('}')? + brace_s;
+    let nums: Vec<f32> = text[brace_s..brace_e]
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|tok| !tok.is_empty())
+        .filter_map(|tok| tok.parse::<f32>().ok())
+        .collect();
+    if nums.len() >= 4 && nums.len() % 2 == 0 {
+        let pts: Vec<[f32; 2]> = nums
+            .chunks_exact(2)
+            .map(|c| [(c[0] / 255.0).clamp(0.0, 1.0), (c[1] / 255.0).clamp(0.0, 1.0)])
+            .collect();
+        Some(pts)
+    } else {
+        None
+    }
+}
+
+fn build_patch_from_lr_kv(
+    get_f: &dyn Fn(&str) -> Option<f32>,
+    get_b: &dyn Fn(&str) -> Option<bool>,
+    get_curve: &dyn Fn(&str) -> Option<Vec<[f32; 2]>>,
+) -> Value {
+    let mut patch = serde_json::Map::new();
+    let put_num = |map: &mut serde_json::Map<String, Value>, k: &str, v: f32| {
+        if v.is_finite() {
+            map.insert(k.to_string(), serde_json::json!((v * 100.0).round() / 100.0));
+        }
+    };
+
+    // Exposure (PV2012 or legacy PV2010)
+    if let Some(v) = get_f("Exposure2012").or_else(|| get_f("Exposure")) {
+        put_num(&mut patch, "exposure", v.clamp(-5.0, 5.0));
+    }
+    if let Some(v) = get_f("Contrast2012").or_else(|| get_f("Contrast")) {
+        put_num(&mut patch, "contrast", (v * 0.72).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("Highlights2012") {
+        put_num(&mut patch, "highlights", (v * 0.72).clamp(-100.0, 100.0));
+    } else if let Some(v) = get_f("HighlightRecovery") {
+        put_num(&mut patch, "highlights", (-v * 0.65).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("Shadows2012") {
+        put_num(&mut patch, "shadows", (v * 0.72).clamp(-100.0, 100.0));
+    } else if let Some(v) = get_f("FillLight") {
+        put_num(&mut patch, "shadows", (v * 0.65).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("Whites2012") {
+        put_num(&mut patch, "whites", (v * 0.72).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("Blacks2012") {
+        put_num(&mut patch, "blacks", (v * 0.72).clamp(-100.0, 100.0));
+    } else if let Some(v) = get_f("Shadows") {
+        // Legacy PV2010 "Shadows" means black point clip (0..100)
+        put_num(&mut patch, "blacks", (-v * 0.45).clamp(-100.0, 100.0));
+    }
+
+    // Temperature / Tint (relative Incremental or Kelvin delta around 5500K)
+    if let Some(v) = get_f("IncrementalTemperature") {
+        put_num(&mut patch, "temperature", (v * 0.72).clamp(-100.0, 100.0));
+    } else if let Some(v) = get_f("Temperature") {
+        if v > 500.0 {
+            put_num(&mut patch, "temperature", (((v - 5500.0) / 35.0) * 0.65).clamp(-100.0, 100.0));
+        } else {
+            put_num(&mut patch, "temperature", (v * 0.72).clamp(-100.0, 100.0));
+        }
+    }
+    if let Some(v) = get_f("IncrementalTint").or_else(|| get_f("Tint")) {
+        put_num(&mut patch, "tint", (v * 0.72).clamp(-100.0, 100.0));
+    }
+
+    // Presence
+    if let Some(v) = get_f("Texture") {
+        put_num(&mut patch, "texture", (v * 0.72).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("Clarity2012").or_else(|| get_f("Clarity")) {
+        put_num(&mut patch, "clarity", (v * 0.72).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("Dehaze") {
+        put_num(&mut patch, "dehaze", (v * 0.72).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("Vibrance") {
+        put_num(&mut patch, "vibrance", (v * 0.72).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("Saturation") {
+        put_num(&mut patch, "saturation", (v * 0.72).clamp(-100.0, 100.0));
+    }
+
+    // B&W
+    if let Some(bw) = get_b("ConvertToGrayscale") {
+        patch.insert("bwEnabled".to_string(), serde_json::json!(bw));
+    }
+
+    // Detail & Denoise
+    if let Some(v) = get_f("Sharpness") {
+        put_num(&mut patch, "sharpenAmount", (v * 0.72).clamp(0.0, 150.0));
+    }
+    if let Some(v) = get_f("SharpenRadius") {
+        put_num(&mut patch, "sharpenRadius", v.clamp(0.5, 3.0));
+    }
+    if let Some(v) = get_f("SharpenEdgeMasking") {
+        put_num(&mut patch, "sharpenMasking", v.clamp(0.0, 100.0));
+    }
+    if let Some(v) = get_f("LuminanceSmoothing") {
+        put_num(&mut patch, "denoiseLuma", v.clamp(0.0, 100.0));
+    }
+    if let Some(v) = get_f("ColorNoiseReduction") {
+        put_num(&mut patch, "denoiseColor", v.clamp(0.0, 100.0));
+    }
+
+    // Vignette & Grain
+    if let Some(v) = get_f("PostCropVignetteAmount") {
+        put_num(&mut patch, "vignetteAmount", (v * 0.72).clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("PostCropVignetteMidpoint") {
+        put_num(&mut patch, "vignetteMidpoint", v.clamp(0.0, 100.0));
+    }
+    if let Some(v) = get_f("PostCropVignetteRoundness") {
+        put_num(&mut patch, "vignetteRoundness", v.clamp(-100.0, 100.0));
+    }
+    if let Some(v) = get_f("PostCropVignetteFeather") {
+        put_num(&mut patch, "vignetteFeather", v.clamp(0.0, 100.0));
+    }
+    if let Some(v) = get_f("GrainAmount") {
+        put_num(&mut patch, "grainAmount", (v * 0.72).clamp(0.0, 100.0));
+    }
+    if let Some(v) = get_f("GrainSize") {
+        put_num(&mut patch, "grainSize", v.clamp(0.0, 100.0));
+    }
+    if let Some(v) = get_f("GrainRoughness") {
+        put_num(&mut patch, "grainRoughness", v.clamp(0.0, 100.0));
+    }
+
+    // 8-band HSL
+    let bands = [
+        ("red", "Red"),
+        ("orange", "Orange"),
+        ("yellow", "Yellow"),
+        ("green", "Green"),
+        ("aqua", "Aqua"),
+        ("blue", "Blue"),
+        ("purple", "Purple"),
+        ("magenta", "Magenta"),
+    ];
+    let mut hsl = serde_json::Map::new();
+    let mut any_hsl = false;
+    for (k, lr) in bands {
+        let h = get_f(&format!("HueAdjustment{}", lr)).unwrap_or(0.0).clamp(-100.0, 100.0);
+        let s = get_f(&format!("SaturationAdjustment{}", lr)).unwrap_or(0.0).clamp(-100.0, 100.0);
+        let l = get_f(&format!("LuminanceAdjustment{}", lr)).unwrap_or(0.0).clamp(-100.0, 100.0);
+        if h.abs() > 0.1 || s.abs() > 0.1 || l.abs() > 0.1 {
+            any_hsl = true;
+        }
+        hsl.insert(k.to_string(), serde_json::json!({ "h": h, "s": s, "l": l }));
+    }
+    if any_hsl {
+        patch.insert("hsl".to_string(), Value::Object(hsl));
+    }
+
+    // 3-Way Color Grading (PV2020) or Split Toning (PV2010/2012)
+    let sh_h = get_f("ColorGradeShadowHue").or_else(|| get_f("SplitToningShadowHue")).unwrap_or(0.0);
+    let sh_s = get_f("ColorGradeShadowSat").or_else(|| get_f("SplitToningShadowSaturation")).unwrap_or(0.0);
+    let sh_l = get_f("ColorGradeShadowLum").unwrap_or(0.0);
+    let mid_h = get_f("ColorGradeMidtoneHue").unwrap_or(0.0);
+    let mid_s = get_f("ColorGradeMidtoneSat").unwrap_or(0.0);
+    let mid_l = get_f("ColorGradeMidtoneLum").unwrap_or(0.0);
+    let hi_h = get_f("ColorGradeHighlightHue").or_else(|| get_f("SplitToningHighlightHue")).unwrap_or(0.0);
+    let hi_s = get_f("ColorGradeHighlightSat").or_else(|| get_f("SplitToningHighlightSaturation")).unwrap_or(0.0);
+    let hi_l = get_f("ColorGradeHighlightLum").unwrap_or(0.0);
+    if sh_s > 0.1 || mid_s > 0.1 || hi_s > 0.1 || sh_l.abs() > 0.1 || mid_l.abs() > 0.1 || hi_l.abs() > 0.1 {
+        patch.insert("gradingShadows".to_string(), serde_json::json!({ "hue": sh_h, "sat": sh_s * 0.72, "lum": sh_l * 0.72 }));
+        patch.insert("gradingMidtones".to_string(), serde_json::json!({ "hue": mid_h, "sat": mid_s * 0.72, "lum": mid_l * 0.72 }));
+        patch.insert("gradingHighlights".to_string(), serde_json::json!({ "hue": hi_h, "sat": hi_s * 0.72, "lum": hi_l * 0.72 }));
+        if let Some(b) = get_f("ColorGradeBlending") {
+            patch.insert("gradingBlending".to_string(), serde_json::json!(b.clamp(0.0, 100.0)));
+        }
+        if let Some(bal) = get_f("ColorGradeBalance").or_else(|| get_f("SplitToningBalance")) {
+            patch.insert("gradingBalance".to_string(), serde_json::json!(bal.clamp(-100.0, 100.0)));
+        }
+    }
+
+    // Tone Curves (PV2012 or legacy ToneCurve)
+    let id_curve = vec![[0.0f32, 0.0], [1.0, 1.0]];
+    let rgb_c = get_curve("ToneCurvePV2012").or_else(|| get_curve("ToneCurve"));
+    let r_c = get_curve("ToneCurvePV2012Red");
+    let g_c = get_curve("ToneCurvePV2012Green");
+    let b_c = get_curve("ToneCurvePV2012Blue");
+    if rgb_c.is_some() || r_c.is_some() || g_c.is_some() || b_c.is_some() {
+        patch.insert(
+            "curves".to_string(),
+            serde_json::json!({
+                "rgb": rgb_c.unwrap_or_else(|| id_curve.clone()),
+                "red": r_c.unwrap_or_else(|| id_curve.clone()),
+                "green": g_c.unwrap_or_else(|| id_curve.clone()),
+                "blue": b_c.unwrap_or(id_curve),
+            }),
+        );
+    }
+
+    Value::Object(patch)
+}
+
+fn friendly_group_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed {
+        "10个国外lightroom预设" => "EH Studios".to_string(),
+        "8款婚纱照调色Lightroom预设" => "Wedding".to_string(),
+        "LAB人像磨皮" => "Portrait Skin".to_string(),
+        "人像预设" => "Portrait Pack".to_string(),
+        "日式風格檔11種預設集" => "Japanese Film".to_string(),
+        "电影" => "Cinema".to_string(),
+        "薇薇安的时尚人像" => "Vivian Fashion".to_string(),
+        "西部牛仔风" => "Western".to_string(),
+        "黑面" => "Dark Mood".to_string(),
+        "" => "Imported LR".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub fn parse_lightroom_preset_file(src_path: &Path, group_override: Option<&str>) -> Result<UserPreset, String> {
+    let ext = src_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let text = fs::read_to_string(src_path)
+        .map_err(|e| format!("Cannot read Lightroom preset {:?}: {}", src_path, e))?;
+    let stem = src_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("LR Preset")
+        .to_string();
+    let default_group = src_path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(friendly_group_name)
+        .unwrap_or_else(|| "Imported LR".to_string());
+    let group = group_override
+        .map(|g| friendly_group_name(g))
+        .unwrap_or(default_group);
+
+    let (name, patch) = if ext == "xmp" {
+        let p = build_patch_from_lr_kv(
+            &|k| map_xmp_attr(&text, k).and_then(|s| s.parse::<f32>().ok()),
+            &|k| map_xmp_attr(&text, k).map(|s| s.eq_ignore_ascii_case("true")),
+            &|k| parse_xmp_curve(&text, k),
+        );
+        (stem.clone(), p)
+    } else if ext == "lrtemplate" {
+        let kv = parse_lr_value_map(&text);
+        if let Some(t) = kv.get("type") {
+            if !t.eq_ignore_ascii_case("Develop") {
+                return Err(format!("Skipping non-Develop Lightroom template (type={})", t));
+            }
+        }
+        let title = kv
+            .get("title")
+            .or_else(|| kv.get("internalName"))
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| stem.clone());
+        let p = build_patch_from_lr_kv(
+            &|k| kv.get(k).and_then(|s| s.parse::<f32>().ok()),
+            &|k| kv.get(k).map(|s| s.eq_ignore_ascii_case("true")),
+            &|k| parse_lr_curve(&text, k),
+        );
+        (title, p)
+    } else {
+        return Err(format!("Unsupported preset format: .{}", ext));
+    };
+
+    let raw_id = format!("lr_{}_{}", group, name);
+    let id: String = raw_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+
+    Ok(UserPreset {
+        id,
+        name,
+        group,
+        created_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        patch,
+    })
+}
+
+pub fn import_lightroom_preset_folder(folder: &Path) -> Result<(usize, usize), String> {
+    if !folder.is_dir() {
+        return Err("Selected path is not a folder.".to_string());
+    }
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for ent in entries.flatten() {
+            let p = ent.path();
+            if p.is_dir() {
+                if !p.file_name().and_then(|n| n.to_str()).unwrap_or("").starts_with('.') {
+                    stack.push(p);
+                }
+            } else {
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                if ext == "xmp" || ext == "lrtemplate" {
+                    match parse_lightroom_preset_file(&p, None) {
+                        Ok(preset) => {
+                            if save_user_preset(preset).is_ok() {
+                                imported += 1;
+                            } else {
+                                skipped += 1;
+                            }
+                        }
+                        Err(_) => skipped += 1,
+                    }
+                }
+            }
+        }
+    }
+    Ok((imported, skipped))
+}
+
 pub fn import_user_preset(src_path: &Path) -> Result<UserPreset, String> {
+    let ext = src_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "xmp" || ext == "lrtemplate" {
+        let preset = parse_lightroom_preset_file(src_path, None)?;
+        return save_user_preset(preset);
+    }
     let text = fs::read_to_string(src_path).map_err(|e| format!("Cannot read preset file: {}", e))?;
     let mut preset: UserPreset =
         serde_json::from_str(&text).map_err(|e| format!("Invalid preset JSON: {}", e))?;
@@ -482,5 +865,71 @@ mod tests {
 
             delete_export_preset(&saved.id).unwrap();
         });
+    }
+
+    #[test]
+    fn test_lightroom_xmp_and_lrtemplate_parsing() {
+        with_isolated_root("lr_import", |tmp| {
+            let xmp = tmp.join("Nordic Moody.xmp");
+            fs::write(
+                &xmp,
+                r#"<x:xmpmeta><rdf:RDF><rdf:Description
+                    crs:Exposure2012="+0.50"
+                    crs:Contrast2012="25"
+                    crs:Highlights2012="-40"
+                    crs:Shadows2012="35"
+                    crs:Clarity2012="20"
+                    crs:SaturationAdjustmentBlue="-30"
+                    crs:SplitToningShadowHue="210"
+                    crs:SplitToningShadowSaturation="20"
+                    crs:ConvertToGrayscale="False">
+                    <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 10</rdf:li><rdf:li>255, 245</rdf:li></rdf:Seq></crs:ToneCurvePV2012>
+                </rdf:Description></rdf:RDF></x:xmpmeta>"#,
+            )
+            .unwrap();
+            let p_xmp = parse_lightroom_preset_file(&xmp, Some("Film")).unwrap();
+            assert_eq!(p_xmp.name, "Nordic Moody");
+            assert_eq!(p_xmp.group, "Film");
+            assert_eq!(p_xmp.patch["exposure"], 0.5);
+            assert!(p_xmp.patch["curves"]["rgb"].is_array());
+            assert_eq!(p_xmp.patch["hsl"]["blue"]["s"], -30.0);
+
+            let lr = tmp.join("ClassicBW.lrtemplate");
+            fs::write(
+                &lr,
+                r#"s = {
+                    title = "Classic B&W",
+                    type = "Develop",
+                    value = {
+                        settings = {
+                            Exposure = 0.25,
+                            Contrast = 40,
+                            Clarity = 15,
+                            ConvertToGrayscale = true,
+                            ToneCurve = { 0, 0, 128, 140, 255, 255, },
+                        }
+                    }
+                }"#,
+            )
+            .unwrap();
+            let p_lr = parse_lightroom_preset_file(&lr, Some("Monochrome")).unwrap();
+            assert_eq!(p_lr.name, "Classic B&W");
+            assert_eq!(p_lr.group, "Monochrome");
+            assert_eq!(p_lr.patch["bwEnabled"], true);
+            assert_eq!(p_lr.patch["exposure"], 0.25);
+        });
+    }
+
+    #[test]
+    #[ignore]
+    fn import_downloaded_xguox_pack() {
+        let src = Path::new(
+            r"C:\Users\Murder\.gemini\antigravity\brain\feb1bcfd-ef41-4fd1-bdb6-e121b530d534\scratch\lr_presets_src",
+        );
+        if src.is_dir() {
+            let (imp, skip) = import_lightroom_preset_folder(src).unwrap();
+            println!("Converted {} Lightroom presets ({} skipped) into {:?}", imp, skip, presets_root_dir());
+            assert!(imp > 500, "Expected >500 converted presets, got {}", imp);
+        }
     }
 }

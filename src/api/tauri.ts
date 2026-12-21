@@ -546,6 +546,10 @@ export async function batchRenamePhotos(
   return invoke<[string, string][]>('cmd_batch_rename', { paths, template, startSeq });
 }
 
+export async function importLightroomPresetFolder(folder: string): Promise<[number, number]> {
+  return invoke<[number, number]>('cmd_import_lightroom_preset_folder', { folder });
+}
+
 export async function getSystemCapabilities(): Promise<Record<string, string>> {
   if (isDemoMode()) {
     return {

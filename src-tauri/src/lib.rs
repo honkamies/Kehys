@@ -491,6 +491,11 @@ fn cmd_batch_rename(paths: Vec<String>, template: String, start_seq: usize) -> R
 }
 
 #[tauri::command]
+fn cmd_import_lightroom_preset_folder(folder: String) -> Result<(usize, usize), String> {
+    crate::presets::import_lightroom_preset_folder(Path::new(&folder))
+}
+
+#[tauri::command]
 fn cmd_get_system_capabilities() -> HashMap<String, String> {
     let mut map = HashMap::new();
     let backend = get_ai_backend();
@@ -738,6 +743,7 @@ pub fn run() {
             cmd_open_external_url,
             cmd_export_xmp,
             cmd_import_xmp,
+            cmd_import_lightroom_preset_folder,
             cmd_batch_rename,
             cmd_get_system_capabilities,
         ])
