@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   ChevronDown,
@@ -19,6 +19,12 @@ interface TreeItemProps {
   allowExpand?: boolean;
 }
 
+// Module-level tree state cache so expanded folders, loaded subfolders, and scroll position
+// survive switching between Browse and Develop (when FolderTree unmounts/remounts).
+const persistedExpandedPaths = new Set<string>();
+const persistedChildrenCache = new Map<string, FolderNode[]>();
+let persistedTreeScrollTop = 0;
+
 const TreeItem: React.FC<TreeItemProps> = ({ node, depth, allowExpand = true }) => {
   const {
     currentFolder,
@@ -29,12 +35,15 @@ const TreeItem: React.FC<TreeItemProps> = ({ node, depth, allowExpand = true }) 
     loadFolderCounts,
   } = useAppStore();
 
-  const [expanded, setExpanded] = useState(false);
-  const [children, setChildren] = useState<FolderNode[] | null>(null);
+  const cacheKey = node.path.toLowerCase();
+  const [expanded, setExpanded] = useState(() => persistedExpandedPaths.has(cacheKey));
+  const [children, setChildren] = useState<FolderNode[] | null>(
+    () => persistedChildrenCache.get(cacheKey) ?? null
+  );
   const [loading, setLoading] = useState(false);
 
-  const isActive = currentFolder.toLowerCase() === node.path.toLowerCase();
-  const isFav = favoriteFolders.some((f) => f.path.toLowerCase() === node.path.toLowerCase());
+  const isActive = currentFolder.toLowerCase() === cacheKey;
+  const isFav = favoriteFolders.some((f) => f.path.toLowerCase() === cacheKey);
   const count = folderCounts[node.path];
   const canShowChevron = allowExpand && (children === null ? node.hasChildren : children.length > 0);
 
@@ -46,18 +55,26 @@ const TreeItem: React.FC<TreeItemProps> = ({ node, depth, allowExpand = true }) 
       try {
         // Strictly lists immediate subfolders ONLY — never dives deeper!
         const subs = await listSubfolders(node.path);
+        persistedChildrenCache.set(cacheKey, subs);
         setChildren(subs);
         // Asynchronously count direct photo files in the newly visible child folders (capped to first 80 to stay instant)
         if (subs.length > 0) {
           loadFolderCounts(subs.slice(0, 80).map((s) => s.path));
         }
       } catch {
+        persistedChildrenCache.set(cacheKey, []);
         setChildren([]);
       } finally {
         setLoading(false);
       }
     }
-    setExpanded(!expanded);
+    const nextExpanded = !expanded;
+    if (nextExpanded) {
+      persistedExpandedPaths.add(cacheKey);
+    } else {
+      persistedExpandedPaths.delete(cacheKey);
+    }
+    setExpanded(nextExpanded);
   };
 
   return (
@@ -140,6 +157,14 @@ export const FolderTree: React.FC = () => {
     toggleFavoriteFolder,
   } = useAppStore();
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (scrollRef.current && persistedTreeScrollTop > 0) {
+      scrollRef.current.scrollTop = persistedTreeScrollTop;
+    }
+  }, []);
+
   const pickAnyFolder = async () => {
     try {
       const selected = await open({ directory: true, multiple: false, title: 'Open Photo Folder' });
@@ -197,7 +222,14 @@ export const FolderTree: React.FC = () => {
         </div>
       </div>
 
-      <div className="panel-scroll" style={{ paddingBottom: 16 }}>
+      <div
+        ref={scrollRef}
+        className="panel-scroll"
+        style={{ paddingBottom: 16 }}
+        onScroll={(e) => {
+          persistedTreeScrollTop = e.currentTarget.scrollTop;
+        }}
+      >
         {/* FAVORITES SECTION */}
         <div style={{ paddingTop: 6 }}>
           <div
