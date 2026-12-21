@@ -65,6 +65,9 @@ export const DevelopViewport: React.FC = () => {
     showClipping,
     softProof,
     setSoftProof,
+    focusPeaking,
+    setFocusPeaking,
+    selectedPaths,
     beforeAfterMode,
     setBeforeAfterMode,
     splitPos,
@@ -329,6 +332,7 @@ export const DevelopViewport: React.FC = () => {
       showMaskOverlay,
       showClipping,
       softProof,
+      focusPeaking,
       beforeAfterMode,
       splitPos,
       bypassCrop: activeTool === 'crop',
@@ -374,6 +378,7 @@ export const DevelopViewport: React.FC = () => {
       beforeAfterMode === 'off' &&
       !showMaskOverlay &&
       !showClipping &&
+      !focusPeaking &&
       activeTool !== 'crop'
     ) {
       const capturePath = activePath;
@@ -427,6 +432,7 @@ export const DevelopViewport: React.FC = () => {
           st.beforeAfterMode === 'off' &&
           !st.showMaskOverlay &&
           !st.showClipping &&
+          !st.focusPeaking &&
           st.activeTool !== 'crop'
         );
       };
@@ -479,6 +485,7 @@ export const DevelopViewport: React.FC = () => {
     showMaskOverlay,
     showClipping,
     softProof,
+    focusPeaking,
     beforeAfterMode,
     splitPos,
     activeTool,
@@ -1037,6 +1044,33 @@ export const DevelopViewport: React.FC = () => {
           boxShadow: '0 12px 48px rgba(0,0,0,0.65)',
         };
 
+  const getZoom100Scale = () => {
+    const eng = engineRef.current;
+    if (!eng || fitW <= 0) return 2.0;
+    return Math.max(1.5, Math.min(5.0, +(effW / fitW).toFixed(2)));
+  };
+
+  const toggleZoom100AtClientPoint = (clientX?: number, clientY?: number) => {
+    if (activeTool === 'crop') return;
+    if (zoom > 0) {
+      setZoom(0);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const targetScale = getZoom100Scale();
+    if (clientX !== undefined && clientY !== undefined && canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const dx = clientX - (rect.left + rect.width / 2);
+        const dy = clientY - (rect.top + rect.height / 2);
+        setPan({ x: Math.round(-dx * (targetScale - 1)), y: Math.round(-dy * (targetScale - 1)) });
+      }
+    }
+    setZoom(targetScale);
+  };
+
+  const zoom100Scale = getZoom100Scale();
+
   return (
     <section className="develop-center">
       {/* Top Develop Toolbar */}
@@ -1135,6 +1169,13 @@ export const DevelopViewport: React.FC = () => {
           >
             Soft Proof
           </button>
+          <button
+            className={`btn ${focusPeaking ? 'btn-primary' : ''}`}
+            onClick={() => setFocusPeaking(!focusPeaking)}
+            title="Toggle Optical Focus Peaking overlay (F) — highlights sharpest in-focus edges in green"
+          >
+            Focus Peak (F)
+          </button>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1156,8 +1197,12 @@ export const DevelopViewport: React.FC = () => {
           >
             <Maximize2 size={12} /> Fit
           </button>
-          <button className={`btn ${zoom === 1.5 ? 'btn-active' : ''}`} onClick={() => setZoom(1.5)}>
-            <ZoomIn size={12} /> 150%
+          <button
+            className={`btn ${Math.abs(zoom - zoom100Scale) < 0.05 ? 'btn-active' : ''}`}
+            onClick={() => toggleZoom100AtClientPoint()}
+            title="Toggle 100% actual pixels to check focus (or Double-Click the photo)"
+          >
+            <ZoomIn size={12} /> 100%
           </button>
           <button className={`btn ${zoom === 2.5 ? 'btn-active' : ''}`} onClick={() => setZoom(2.5)}>
             250%
@@ -1183,6 +1228,10 @@ export const DevelopViewport: React.FC = () => {
           e.preventDefault();
           if (activeTool === 'mask_sam' || !activePath) return;
           openPhotoContextMenu(e.clientX, e.clientY, activePath, [activePath]);
+        }}
+        onDoubleClick={(e) => {
+          if (activeTool !== 'hand') return;
+          toggleZoom100AtClientPoint(e.clientX, e.clientY);
         }}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
@@ -1783,6 +1832,27 @@ export const DevelopViewport: React.FC = () => {
         )}
 
         {/* Single-View Original Banner */}
+        {focusPeaking && (
+          <div
+            style={{
+              position: 'absolute',
+              top: beforeAfterMode === 'toggle' ? 40 : 12,
+              left: 16,
+              background: 'rgba(10,20,12,0.88)',
+              border: '1px solid rgba(46,255,107,0.75)',
+              padding: '3px 9px',
+              borderRadius: 4,
+              fontSize: 10.5,
+              fontWeight: 700,
+              letterSpacing: '0.05em',
+              color: '#4dff7f',
+              pointerEvents: 'none',
+              zIndex: 20,
+            }}
+          >
+            FOCUS PEAKING ON (Optical Edges) — Press F to turn off
+          </div>
+        )}
         {beforeAfterMode === 'toggle' && (
           <div
             style={{
@@ -2141,21 +2211,24 @@ export const DevelopViewport: React.FC = () => {
         </div>
       </div>
 
-      {/* Bottom Filmstrip */}
+      {/* Bottom Filmstrip (Ctrl+Click multi-select supported for Batch Export & Focus Peak check) */}
       <div className="filmstrip">
         {mediaItems.map((m) => {
           const isAct = m.path === activePath;
+          const isSel = selectedPaths.includes(m.path);
           return (
             <div
               key={m.path}
               data-film-path={m.path}
-              className={`film-item ${isAct ? 'active' : ''}`}
-              onClick={() => selectPhoto(m.path)}
+              className={`film-item ${isAct ? 'active' : ''} ${isSel && !isAct ? 'selected' : ''}`}
+              style={isSel && !isAct ? { outline: '2px solid rgba(229,169,60,0.65)', outlineOffset: -2 } : undefined}
+              onClick={(e) => selectPhoto(m.path, e.ctrlKey || e.metaKey, e.shiftKey)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                if (m.path !== activePath) selectPhoto(m.path);
-                openPhotoContextMenu(e.clientX, e.clientY, m.path, [m.path]);
+                const targets = isSel && selectedPaths.length > 1 ? selectedPaths : [m.path];
+                if (!isSel) selectPhoto(m.path);
+                openPhotoContextMenu(e.clientX, e.clientY, m.path, targets);
               }}
               title={m.isVirtualCopy ? `${m.name} (Virtual Copy: ${m.copyName || 'Copy'})` : m.name}
             >

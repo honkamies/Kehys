@@ -186,6 +186,7 @@ interface AppState {
   showMaskOverlay: boolean;
   showClipping: boolean;
   softProof: boolean;
+  focusPeaking: boolean;
   beforeAfterMode: BeforeAfterMode;
   splitPos: number;
   zoom: number;
@@ -276,6 +277,7 @@ interface AppState {
   setShowMaskOverlay: (v: boolean) => void;
   setShowClipping: (v: boolean) => void;
   setSoftProof: (v: boolean) => void;
+  setFocusPeaking: (v: boolean) => void;
   addSnapshot: (name: string) => void;
   applySnapshot: (id: string) => void;
   deleteSnapshot: (id: string) => void;
@@ -366,6 +368,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   showMaskOverlay: false,
   showClipping: false,
   softProof: false,
+  focusPeaking: false,
   beforeAfterMode: 'off',
   splitPos: 0.5,
   zoom: 0,
@@ -1331,6 +1334,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setShowMaskOverlay: (v) => set({ showMaskOverlay: v }),
   setShowClipping: (v) => set({ showClipping: v }),
   setSoftProof: (v) => set({ softProof: v }),
+  setFocusPeaking: (v) => set({ focusPeaking: v }),
   addSnapshot: (name) => {
     const clean = name.trim() || `Snapshot ${(get().recipe.snapshots?.length ?? 0) + 1}`;
     const snap = structuredClone(get().recipe);

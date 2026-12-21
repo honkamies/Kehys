@@ -500,6 +500,7 @@ uniform int u_beforeAfterMode; // 0=off, 1=toggle(before), 2=split
 uniform float u_splitPos;
 uniform int u_showClipping;
 uniform int u_softProof; // 0=off, 1=matte paper gamut simulation
+uniform int u_focusPeaking; // 0=off, 1=Sobel optical focus peaking overlay
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -602,6 +603,26 @@ void main() {
       col = vec3(1.0, 0.15, 0.15);
     } else if (col.r < 0.008 && col.g < 0.008 && col.b < 0.008) {
       col = vec3(0.15, 0.45, 1.0);
+    }
+  }
+
+  // Real-time GPU Optical Focus Peaking (3x3 Sobel gradient on unedited u_original)
+  if (u_focusPeaking == 1) {
+    vec2 t = u_texelSize * 1.15;
+    float tl = dot(texture(u_original, v_uv + vec2(-t.x, -t.y)).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float tc = dot(texture(u_original, v_uv + vec2( 0.0, -t.y)).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float tr = dot(texture(u_original, v_uv + vec2( t.x, -t.y)).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float ml = dot(texture(u_original, v_uv + vec2(-t.x,  0.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float mr = dot(texture(u_original, v_uv + vec2( t.x,  0.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float bl = dot(texture(u_original, v_uv + vec2(-t.x,  t.y)).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float bc = dot(texture(u_original, v_uv + vec2( 0.0,  t.y)).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float br = dot(texture(u_original, v_uv + vec2( t.x,  t.y)).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
+    float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+    float mag = length(vec2(gx, gy));
+    if (mag > 0.24) {
+      float peak = smoothstep(0.24, 0.58, mag);
+      col = mix(col * 0.65, vec3(0.18, 1.0, 0.42), clamp(peak * 1.15, 0.0, 0.95));
     }
   }
 
@@ -969,6 +990,7 @@ export class DevelopEngine {
       showMaskOverlay: boolean;
       showClipping: boolean;
       softProof?: boolean;
+      focusPeaking?: boolean;
       beforeAfterMode: BeforeAfterMode;
       splitPos: number;
       bypassCrop?: boolean;
@@ -1136,8 +1158,8 @@ export class DevelopEngine {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
 
-    // If before/after active, render unedited reference into fboOrig
-    if (opts.beforeAfterMode !== 'off') {
+    // If before/after or optical focus peaking is active, render unedited reference into fboOrig
+    if (opts.beforeAfterMode !== 'off' || opts.focusPeaking) {
       drawBase(this.fboOrig, true);
     }
 
@@ -1289,6 +1311,10 @@ export class DevelopEngine {
       gl.uniform1i(
         this.getFinishLoc('u_softProof'),
         !ignoreModes && opts.softProof ? 1 : 0
+      );
+      gl.uniform1i(
+        this.getFinishLoc('u_focusPeaking'),
+        !ignoreModes && opts.focusPeaking ? 1 : 0
       );
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

@@ -6,6 +6,7 @@ import {
   CopyPlus,
   Download,
   FastForward,
+  ScanEye,
   Sliders,
   Sparkles,
   Trash2,
@@ -35,6 +36,8 @@ export const PhotoContextMenu: React.FC = () => {
     setExportModalOpen,
     runFastExport,
     exportWithPrevious,
+    focusPeaking,
+    setFocusPeaking,
   } = useAppStore();
 
   const [presetSubOpen, setPresetSubOpen] = useState(false);
@@ -217,6 +220,28 @@ export const PhotoContextMenu: React.FC = () => {
           <span className="ctx-menu-kbd">Enter</span>
         </button>
       )}
+
+      <button
+        className="ctx-menu-item"
+        onClick={() => {
+          closePhotoContextMenu();
+          if (module !== 'develop') {
+            setFocusPeaking(true);
+            openInDevelop(primaryPath);
+          } else {
+            setFocusPeaking(!focusPeaking);
+          }
+        }}
+        title="Toggle real-time optical Focus Peaking overlay (green edges highlight sharpest focus)"
+      >
+        <ScanEye size={13} style={{ color: focusPeaking ? '#4dff7f' : 'var(--text-2)', flexShrink: 0 }} />
+        <span style={{ flex: 1 }}>
+          {focusPeaking && module === 'develop'
+            ? 'Hide Focus Peaking'
+            : `Show Focus Peaking${count > 1 ? ` (${count} selected)` : ''}`}
+        </span>
+        <span className="ctx-menu-kbd">F</span>
+      </button>
 
       <button
         className="ctx-menu-item"

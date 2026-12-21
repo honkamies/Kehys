@@ -191,6 +191,8 @@ export const App: React.FC = () => {
         s.setShowClipping(!s.showClipping);
       } else if (key === 'o') {
         s.setShowMaskOverlay(!s.showMaskOverlay);
+      } else if (key === 'f' && s.module === 'develop') {
+        s.setFocusPeaking(!s.focusPeaking);
       } else if (key === 'r' && s.module === 'develop') {
         s.setActiveTool(s.activeTool === 'crop' ? 'hand' : 'crop');
       } else if (key === 'h' && s.module === 'develop') {
