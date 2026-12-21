@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Columns2, CopyPlus, Cpu, FileEdit, Flag, Search, SlidersHorizontal, Star, X, XCircle } from 'lucide-react';
 import { batchRenamePhotos, buildMediaUrl } from '../../api/tauri';
 import { useAppStore } from '../../store/appStore';
@@ -47,6 +47,24 @@ export const PhotoGrid: React.FC = () => {
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameTmpl, setRenameTmpl] = useState('{orig}_{seq}');
   const [renameStart, setRenameStart] = useState(1);
+  const mainRef = useRef<HTMLElement>(null);
+
+  // Non-passive wheel listener so Ctrl+MouseWheel zooms Browse thumbnails smoothly
+  // instead of zooming the WebView page.
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const cur = useAppStore.getState().thumbSize;
+        const step = e.deltaY < 0 ? 24 : -24;
+        setThumbSize(Math.min(520, Math.max(120, cur + step)));
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [setThumbSize]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -94,7 +112,7 @@ export const PhotoGrid: React.FC = () => {
   }, [activePath]);
 
   return (
-    <main className="browse-center" data-tour="photo-grid">
+    <main ref={mainRef} className="browse-center" data-tour="photo-grid">
       <div className="filter-bar">
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
           <Search size={12} style={{ position: 'absolute', left: 7, color: 'var(--text-3)' }} />
@@ -203,11 +221,11 @@ export const PhotoGrid: React.FC = () => {
           type="range"
           className="lr-slider"
           style={{ width: 92 }}
-          min={130}
-          max={340}
+          min={120}
+          max={520}
           value={thumbSize}
           onChange={(e) => setThumbSize(parseInt(e.target.value, 10))}
-          title="Thumbnail Size"
+          title="Thumbnail Size (or Ctrl+Scroll anywhere in grid)"
         />
       </div>
 
