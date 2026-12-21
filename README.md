@@ -152,6 +152,9 @@ cargo test --locked
 
 Live development milestones and Phase 6 polish items (Spot Healing Brush, White Balance Eyedropper, draggable gradient pins, Export Presets, and macOS/Windows release installers) are tracked in [PLAN.md](PLAN.md).
 
-## License
+## License & Credits
 
 MIT — see [LICENSE](LICENSE).
+
+- **Lightroom Preset Import (`.xmp` / `.lrtemplate`):** Import individual files or full preset pack folders straight into Kehys RAW's Left Presets sidebar.
+- **Recommended Free Open-Source Film Presets:** **[Emulsion Presets](https://github.com/peva3/EmulsionPresets)** by `peva3` (**MIT License**, © 2026 `peva3`) — 450+ open-source `.xmp` film emulation & color grading presets (Kodak Portra/Gold/Ektar/Tri-X, Fujifilm Superia/Velvia/Provia/Acros, Ilford HP5/Delta, CineStill 800T, Cinema, Alternative Processes & more).

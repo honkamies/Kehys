@@ -512,18 +512,10 @@ fn build_patch_from_lr_kv(
 
 fn friendly_group_name(raw: &str) -> String {
     let trimmed = raw.trim();
-    match trimmed {
-        "10个国外lightroom预设" => "EH Studios".to_string(),
-        "8款婚纱照调色Lightroom预设" => "Wedding".to_string(),
-        "LAB人像磨皮" => "Portrait Skin".to_string(),
-        "人像预设" => "Portrait Pack".to_string(),
-        "日式風格檔11種預設集" => "Japanese Film".to_string(),
-        "电影" => "Cinema".to_string(),
-        "薇薇安的时尚人像" => "Vivian Fashion".to_string(),
-        "西部牛仔风" => "Western".to_string(),
-        "黑面" => "Dark Mood".to_string(),
-        "" => "Imported LR".to_string(),
-        other => other.to_string(),
+    if trimmed.is_empty() {
+        "Imported LR".to_string()
+    } else {
+        trimmed.replace('-', " ")
     }
 }
 
@@ -922,14 +914,19 @@ mod tests {
 
     #[test]
     #[ignore]
-    fn import_downloaded_xguox_pack() {
+    fn import_emulsion_presets_pack() {
         let src = Path::new(
-            r"C:\Users\Murder\.gemini\antigravity\brain\feb1bcfd-ef41-4fd1-bdb6-e121b530d534\scratch\lr_presets_src",
+            r"C:\Users\Murder\.gemini\antigravity\brain\feb1bcfd-ef41-4fd1-bdb6-e121b530d534\scratch\emulsion_presets\Presets",
         );
         if src.is_dir() {
             let (imp, skip) = import_lightroom_preset_folder(src).unwrap();
-            println!("Converted {} Lightroom presets ({} skipped) into {:?}", imp, skip, presets_root_dir());
-            assert!(imp > 500, "Expected >500 converted presets, got {}", imp);
+            println!(
+                "Converted {} EmulsionPresets (.xmp) ({} skipped) into {:?}",
+                imp,
+                skip,
+                presets_root_dir()
+            );
+            assert!(imp > 400, "Expected >400 EmulsionPresets, got {}", imp);
         }
     }
 }
