@@ -343,6 +343,9 @@ pub fn scan_folder_media(folder: &str, thumb_size: u32) -> Result<Vec<MediaItem>
         return Err(format!("Not a directory: {}", folder));
     }
 
+    // Automatically tuck any legacy root-folder *.kehys.json sidecars into hidden .kehys/
+    crate::sidecar::migrate_folder_legacy_sidecars(path);
+
     let mut image_entries: Vec<PathBuf> = Vec::new();
     let mut vc_map: HashMap<String, Vec<String>> = HashMap::new();
 
@@ -361,10 +364,33 @@ pub fn scan_folder_media(folder: &str, thumb_size: u32) -> Result<Vec<MediaItem>
             image_entries.push(p);
         } else if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
             if let Some((base_name, copy_id)) = parse_virtual_sidecar_filename(fname) {
-                vc_map
-                    .entry(base_name.to_lowercase())
-                    .or_default()
-                    .push(copy_id);
+                let list = vc_map.entry(base_name.to_lowercase()).or_default();
+                if !list.contains(&copy_id) {
+                    list.push(copy_id);
+                }
+            }
+        }
+    }
+
+    // Discover virtual copies inside the hidden .kehys/ sidecar folder
+    let sc_dir = path.join(crate::sidecar::SIDECAR_DIR_NAME);
+    if sc_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&sc_dir) {
+            for e in entries.flatten() {
+                let Ok(ft) = e.file_type() else {
+                    continue;
+                };
+                if !ft.is_file() {
+                    continue;
+                }
+                if let Some(fname) = e.path().file_name().and_then(|s| s.to_str()) {
+                    if let Some((base_name, copy_id)) = parse_virtual_sidecar_filename(fname) {
+                        let list = vc_map.entry(base_name.to_lowercase()).or_default();
+                        if !list.contains(&copy_id) {
+                            list.push(copy_id);
+                        }
+                    }
+                }
             }
         }
     }
