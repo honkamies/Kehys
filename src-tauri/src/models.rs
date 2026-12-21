@@ -47,8 +47,8 @@ where
 
     if !cache.contains_key(&key) {
         let (sess, backend) = build_ort_session_with_dims(model_path, dim_overrides, allow_gpu)?;
-        // Keep cache bounded (at most 5 active sessions)
-        if cache.len() >= 5 {
+        // Keep cache bounded to 2 sessions (e.g. MobileSAM encoder + decoder) so GPU VRAM stays low.
+        if cache.len() >= 2 {
             cache.clear();
         }
         cache.insert(key.clone(), (sess, backend));
@@ -66,6 +66,28 @@ where
             Err(err)
         }
     }
+}
+
+/// Runs a heavy one-shot ONNX model (SCUNet, BiRefNet, SegFormer) in an ephemeral session that is
+/// dropped immediately when done. Keeps idle VRAM near zero instead of pinning multi-GB DirectML
+/// execution arenas (e.g. ~7.7 GB dedicated + ~2.2 GB shared for SCUNet 512x512) and prevents
+/// VRAM exhaustion / PCIe thrashing / Windows GPU driver timeouts (TDR).
+#[cfg(feature = "ai-onnx")]
+pub fn with_ephemeral_ort_session<T, F>(
+    model_path: &std::path::Path,
+    dim_overrides: &[(&str, i64)],
+    allow_gpu: bool,
+    f: F,
+) -> Result<(T, &'static str), String>
+where
+    F: FnOnce(&mut ort::session::Session, &'static str) -> Result<T, String>,
+{
+    // Release any previously cached GPU sessions first so heavy models get full free VRAM.
+    clear_onnx_session_cache();
+    let (mut sess, backend) = build_ort_session_with_dims(model_path, dim_overrides, allow_gpu)?;
+    let res = f(&mut sess, backend);
+    drop(sess);
+    res.map(|val| (val, backend))
 }
 
 pub fn lock_onnx_inference() -> MutexGuard<'static, ()> {

@@ -177,7 +177,7 @@ pub fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayI
         }
     }
 
-    let (out, backend) = match crate::models::with_cached_ort_session(
+    let (out, backend) = match crate::models::with_ephemeral_ort_session(
         &model_path,
         &[],
         true,
@@ -195,7 +195,7 @@ pub fn run_birefnet_subject(img: &DynamicImage, invert_bg: bool) -> Result<GrayI
         Ok(res) => res,
         Err(gpu_err) => {
             log_warn(&format!(
-                "BiRefNet cached session failed ({}); retrying on CPU.",
+                "BiRefNet GPU session failed ({}); retrying on CPU.",
                 gpu_err
             ));
             let mut session = crate::models::build_ort_cpu_session(&model_path)?;
@@ -259,7 +259,7 @@ pub fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImag
         }
     }
 
-    let (logits, backend) = match crate::models::with_cached_ort_session(
+    let (logits, backend) = match crate::models::with_ephemeral_ort_session(
         &model_path,
         &[("batch_size", 1), ("height", 512), ("width", 512)],
         true,
@@ -276,7 +276,7 @@ pub fn run_segformer_semantic(img: &DynamicImage, kind: &str) -> Result<GrayImag
         Ok(res) => res,
         Err(gpu_err) => {
             log_warn(&format!(
-                "SegFormer cached session failed ({}); retrying on CPU.",
+                "SegFormer GPU session failed ({}); retrying on CPU.",
                 gpu_err
             ));
             let mut session = crate::models::build_ort_cpu_session(&model_path)?;

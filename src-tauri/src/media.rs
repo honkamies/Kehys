@@ -62,12 +62,79 @@ fn file_cache_key(path: &Path, tag: &str) -> String {
 
 pub fn thumb_cache_path(path: &Path, max_dim: u32, size: u64, mtime_secs: u64) -> PathBuf {
     let clamped = max_dim.clamp(128, 1024);
-    let key = file_cache_key_parts(path, size, mtime_secs, &format!("thumb_v2_{}", clamped));
+    let key = file_cache_key_parts(path, size, mtime_secs, &format!("thumb_v3_{}", clamped));
     cache_root_dir().join("thumbs").join(format!("{}.jpg", key))
 }
 
 pub fn thumb_cache_exists(path: &Path, max_dim: u32, size: u64, mtime_secs: u64) -> bool {
     thumb_cache_path(path, max_dim, size, mtime_secs).is_file()
+}
+
+/// Parses a raw TIFF IFD inside Canon CR3 ISOBMFF `CMT1` box (where `kamadak-exif` cannot
+/// read ISOBMFF containers directly) to extract `Orientation` (tag `0x0112`) and dimensions.
+fn parse_cr3_cmt1_meta(buf: &[u8]) -> Option<(u32, (u32, u32))> {
+    if buf.len() < 16 || &buf[4..8] != b"ftyp" {
+        return None;
+    }
+    let pos = buf.windows(4).position(|w| w == b"CMT1")?;
+    let tiff_start = pos + 4;
+    if tiff_start + 8 > buf.len() {
+        return None;
+    }
+    let tiff = &buf[tiff_start..];
+    let little = match (tiff[0], tiff[1]) {
+        (b'I', b'I') => true,
+        (b'M', b'M') => false,
+        _ => return None,
+    };
+    let r_u16 = |off: usize| -> Option<u16> {
+        let s = tiff.get(off..off + 2)?;
+        Some(if little { u16::from_le_bytes([s[0], s[1]]) } else { u16::from_be_bytes([s[0], s[1]]) })
+    };
+    let r_u32 = |off: usize| -> Option<u32> {
+        let s = tiff.get(off..off + 4)?;
+        Some(if little {
+            u32::from_le_bytes([s[0], s[1], s[2], s[3]])
+        } else {
+            u32::from_be_bytes([s[0], s[1], s[2], s[3]])
+        })
+    };
+    if r_u16(2)? != 42 {
+        return None;
+    }
+    let ifd0 = r_u32(4)? as usize;
+    let count = r_u16(ifd0)? as usize;
+    let mut orient = 1u32;
+    let mut w = 0u32;
+    let mut h = 0u32;
+    for i in 0..count.min(200) {
+        let e = ifd0 + 2 + i * 12;
+        let Some(tag) = r_u16(e) else { break };
+        let Some(typ) = r_u16(e + 2) else { break };
+        let val = if typ == 3 {
+            r_u16(e + 8).unwrap_or(0) as u32
+        } else {
+            r_u32(e + 8).unwrap_or(0)
+        };
+        match tag {
+            0x0112 => orient = val.clamp(1, 8),
+            0x0100 => w = val,
+            0x0101 => h = val,
+            _ => {}
+        }
+    }
+    Some((orient, (w, h)))
+}
+
+fn read_cr3_cmt1_orientation(path: &Path) -> Option<u32> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext != "cr3" {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(64 * 1024);
+    file.take(128 * 1024).read_to_end(&mut buf).ok()?;
+    parse_cr3_cmt1_meta(&buf).map(|(o, _)| o)
 }
 
 pub fn parse_exif_from_bytes(buf: &[u8]) -> (ExifSummary, (u32, u32), u32) {
@@ -111,6 +178,18 @@ pub fn parse_exif_from_bytes(buf: &[u8]) -> (ExifSummary, (u32, u32), u32) {
         ) {
             if let (Some(wv), Some(hv)) = (w.value.get_uint(0), h.value.get_uint(0)) {
                 dims = (wv, hv);
+            }
+        }
+    }
+
+    // Canon CR3 ISOBMFF fallback: read Orientation & dims directly from `CMT1` TIFF box
+    if orient == 1 {
+        if let Some((co, cdims)) = parse_cr3_cmt1_meta(buf) {
+            if co > 1 {
+                orient = co;
+            }
+            if dims.0 == 0 && cdims.0 > 0 {
+                dims = cdims;
             }
         }
     }
@@ -183,9 +262,15 @@ fn read_exif_orientation(path: &Path) -> u32 {
                 .or_else(|| exif.get_field(exif::Tag::Orientation, exif::In::THUMBNAIL))
                 .or_else(|| exif.fields().find(|fl| fl.tag == exif::Tag::Orientation))
             {
-                return f.value.get_uint(0).unwrap_or(1);
+                let o = f.value.get_uint(0).unwrap_or(1);
+                if o > 1 {
+                    return o;
+                }
             }
         }
+    }
+    if let Some(co) = read_cr3_cmt1_orientation(path) {
+        return co;
     }
     1
 }
@@ -406,7 +491,7 @@ pub fn ensure_thumbnail_and_exif(
     let (real_path, _) = crate::sidecar::split_virtual_path(path);
     let path = real_path.as_path();
     let clamped = max_dim.clamp(128, 1024);
-    let key = file_cache_key(path, &format!("thumb_v2_{}", clamped));
+    let key = file_cache_key(path, &format!("thumb_v3_{}", clamped));
     let thumb_dir = cache_root_dir().join("thumbs");
     let thumb_path = thumb_dir.join(format!("{}.jpg", key));
 
@@ -508,7 +593,7 @@ pub fn get_thumbnail_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, String> 
     let (real_path, _) = crate::sidecar::split_virtual_path(path);
 
     // Ensure base unedited thumbnail exists on disk first
-    let key = file_cache_key(&real_path, &format!("thumb_v2_{}", clamped));
+    let key = file_cache_key(&real_path, &format!("thumb_v3_{}", clamped));
     let thumb_dir = cache_root_dir().join("thumbs");
     let thumb_path = thumb_dir.join(format!("{}.jpg", key));
 
@@ -560,7 +645,7 @@ pub fn get_develop_preview_jpeg(path: &Path, max_dim: u32) -> Result<Vec<u8>, St
     let (real_path, _) = crate::sidecar::split_virtual_path(path);
     let path = real_path.as_path();
     let clamped = max_dim.clamp(512, 3200);
-    let key = file_cache_key(path, &format!("dev_v2_{}", clamped));
+    let key = file_cache_key(path, &format!("dev_v3_{}", clamped));
 
     if let Ok(mut cache) = PREVIEW_MEM_CACHE.lock() {
         if let Some(hit) = cache.get(&key) {
@@ -822,5 +907,23 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_cr3_cmt1_orientation_upright() {
+        let sample = Path::new(r"H:\2026\2026-04-30\I29A0197.CR3");
+        if !sample.is_file() {
+            return;
+        }
+        let o = read_exif_orientation(sample);
+        assert_eq!(o, 8, "Expected Canon CR3 CMT1 Orientation=8, got {}", o);
+        let bytes = get_thumbnail_jpeg(sample, 420).unwrap();
+        let img = image::load_from_memory(&bytes).unwrap();
+        assert!(
+            img.height() > img.width(),
+            "Portrait CR3 thumbnail should be upright (H>W), got {}x{}",
+            img.width(),
+            img.height()
+        );
     }
 }

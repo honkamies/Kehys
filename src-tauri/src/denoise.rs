@@ -373,7 +373,7 @@ pub fn run_scunet_tiled_with_progress(
         Ok(())
     };
 
-    let backend: &'static str = match crate::models::with_cached_ort_session(
+    let backend: &'static str = match crate::models::with_ephemeral_ort_session(
         &model_path,
         &dim_overrides,
         true,
@@ -385,7 +385,7 @@ pub fn run_scunet_tiled_with_progress(
         Ok((b, _)) => b,
         Err(gpu_err) => {
             log_warn(&format!(
-                "SCUNet cached session failed ({}); retrying on CPU fallback.",
+                "SCUNet GPU session failed ({}); retrying on CPU fallback.",
                 gpu_err
             ));
             let mut cpu_sess = crate::models::build_ort_cpu_session(&model_path)?;
