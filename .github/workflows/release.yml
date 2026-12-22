@@ -52,17 +52,39 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Configure optional Apple signing (only when secrets are set)
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          _APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          _APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          _APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          _APPLE_ID: ${{ secrets.APPLE_ID }}
+          _APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          _APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          append_if_set() {
+            local name="$1"
+            local val="$2"
+            if [ -n "$val" ]; then
+              {
+                echo "${name}<<__KEHYS_EOF__"
+                printf '%s\n' "$val"
+                echo "__KEHYS_EOF__"
+              } >> "$GITHUB_ENV"
+            fi
+          }
+          append_if_set "APPLE_CERTIFICATE" "$_APPLE_CERTIFICATE"
+          append_if_set "APPLE_CERTIFICATE_PASSWORD" "$_APPLE_CERTIFICATE_PASSWORD"
+          append_if_set "APPLE_SIGNING_IDENTITY" "$_APPLE_SIGNING_IDENTITY"
+          append_if_set "APPLE_ID" "$_APPLE_ID"
+          append_if_set "APPLE_PASSWORD" "$_APPLE_PASSWORD"
+          append_if_set "APPLE_TEAM_ID" "$_APPLE_TEAM_ID"
+
       - name: Build and publish installers via Tauri Action
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional code-signing secrets (automatically used when configured in repo settings)
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           releaseName: 'Kehys RAW __VERSION__'
