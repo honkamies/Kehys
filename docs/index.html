@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kehys RAW — Catalog-Free RAW Photo Editor in Rust</title>
+    <meta
+      name="description"
+      content="Kehys RAW is a free, open-source, catalog-free Lightroom replacement built in Rust, WebGL2 & local ONNX AI for Windows and macOS."
+    />
+    <link rel="icon" type="image/png" href="icon.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="brand" href="#">
+          <img src="icon.png" alt="Kehys RAW icon" />
+          <span>Kehys <span class="raw">RAW</span></span>
+        </a>
+        <nav class="nav-links">
+          <a href="#features">Features</a>
+          <a href="#screenshots">Screenshots</a>
+          <a href="#ai">Local AI</a>
+          <a href="#privacy">Privacy &amp; Signing</a>
+          <a href="https://github.com/honkamies/Kehys" target="_blank" rel="noopener">GitHub</a>
+          <a class="nav-cta" href="#download">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <!-- Hero -->
+      <section class="hero">
+        <div class="container">
+          <div class="badge-row">
+            <span class="badge-dot" aria-hidden="true"></span>
+            <span id="hero-version">Loading latest release…</span>
+          </div>
+          <h1>
+            Catalog-Free RAW Editing.<br />
+            Built in <span class="accent">Fast Rust</span>.
+          </h1>
+          <p class="lead">
+            <strong>Kehys</strong> (Finnish for <em>Frame</em>) opens photos straight from your folders with zero
+            catalog database, 60 FPS WebGL2 non-destructive editing, and free local ONNX AI denoising &amp; masking.
+          </p>
+          <div class="cta-row">
+            <a id="hero-download-btn" class="btn btn-primary" href="#download">Download Latest Release</a>
+            <a class="btn btn-secondary" href="https://github.com/honkamies/Kehys" target="_blank" rel="noopener">
+              View Source on GitHub
+            </a>
+          </div>
+          <p id="hero-meta" class="hero-meta">Free &amp; MIT Open Source • Windows (x64) &amp; macOS (Apple Silicon &amp; Intel)</p>
+
+          <div class="hero-shot">
+            <img
+              src="screenshots/develop.png"
+              alt="Kehys RAW Develop Darkroom with left Presets sidebar, live WebGL2 preview, and Favorites controls"
+              data-zoom
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- Downloads -->
+      <section id="download">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">Downloads</span>
+            <h2>Get Kehys RAW</h2>
+            <p>Installers are built automatically from public source code on GitHub-hosted runners and served straight from GitHub Releases.</p>
+          </div>
+
+          <div class="dl-panel">
+            <div class="dl-status">
+              <span>Latest version: <strong id="dl-version">Checking…</strong></span>
+              <span id="dl-date"></span>
+              <a href="https://github.com/honkamies/Kehys/releases" target="_blank" rel="noopener">All releases &amp; changelog →</a>
+            </div>
+
+            <div class="dl-grid">
+              <div class="dl-card" id="card-win-exe">
+                <div>
+                  <div class="dl-os">Windows • Recommended</div>
+                  <div class="dl-title">Windows x64 (.exe)</div>
+                  <div class="dl-sub">Fast NSIS installer — no admin required.</div>
+                </div>
+                <div class="dl-file" id="win-exe-file">Kehys.RAW_*_x64-setup.exe</div>
+                <a class="dl-btn" id="win-exe-link" href="https://github.com/honkamies/Kehys/releases/latest">
+                  <span>Download .exe</span>
+                  <span id="win-exe-size">—</span>
+                </a>
+              </div>
+
+              <div class="dl-card" id="card-win-msi">
+                <div>
+                  <div class="dl-os">Windows • Enterprise</div>
+                  <div class="dl-title">Windows x64 (.msi)</div>
+                  <div class="dl-sub">Standard Windows Installer package.</div>
+                </div>
+                <div class="dl-file" id="win-msi-file">Kehys.RAW_*_x64_en-US.msi</div>
+                <a class="dl-btn" id="win-msi-link" href="https://github.com/honkamies/Kehys/releases/latest">
+                  <span>Download .msi</span>
+                  <span id="win-msi-size">—</span>
+                </a>
+              </div>
+
+              <div class="dl-card" id="card-mac-arm">
+                <div>
+                  <div class="dl-os">macOS • Apple Silicon</div>
+                  <div class="dl-title">Mac M1–M4 (.dmg)</div>
+                  <div class="dl-sub">Native ARM64 build with CoreML acceleration.</div>
+                </div>
+                <div class="dl-file" id="mac-arm-file">Kehys.RAW_*_aarch64.dmg</div>
+                <a class="dl-btn" id="mac-arm-link" href="https://github.com/honkamies/Kehys/releases/latest">
+                  <span>Download .dmg</span>
+                  <span id="mac-arm-size">—</span>
+                </a>
+              </div>
+
+              <div class="dl-card" id="card-mac-x64">
+                <div>
+                  <div class="dl-os">macOS • Intel</div>
+                  <div class="dl-title">Mac Intel (.dmg)</div>
+                  <div class="dl-sub">Universal x86_64 macOS disk image.</div>
+                </div>
+                <div class="dl-file" id="mac-x64-file">Kehys.RAW_*_x64.dmg</div>
+                <a class="dl-btn" id="mac-x64-link" href="https://github.com/honkamies/Kehys/releases/latest">
+                  <span>Download .dmg</span>
+                  <span id="mac-x64-size">—</span>
+                </a>
+              </div>
+            </div>
+
+            <div class="dl-note">
+              <strong>First launch on unsigned builds:</strong> On Windows SmartScreen click
+              <strong>More info → Run anyway</strong>. On macOS Gatekeeper right-click the app → <strong>Open</strong>
+              (or run <code>xattr -cr "/Applications/Kehys RAW.app"</code>). Free open-source Windows code signing is
+              being prepared via SignPath Foundation — see our
+              <a href="https://github.com/honkamies/Kehys/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code Signing Policy</a>.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features -->
+      <section id="features">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">Why Kehys RAW</span>
+            <h2>Built for Speed, Ownership &amp; Real Editing</h2>
+            <p>Everything you need from a modern RAW workflow without bloated catalogs, accounts, or monthly fees.</p>
+          </div>
+
+          <div class="feat-grid">
+            <article class="feat-card">
+              <div class="feat-icon">📁</div>
+              <h3>No Catalog. Hidden Sidecars.</h3>
+              <p>Browse real OS drives and folders directly. Every edit, rating, and mask lives in a lightweight JSON sidecar tucked neatly inside a hidden <code>.kehys/</code> subfolder — keeping Explorer &amp; Finder clean.</p>
+            </article>
+
+            <article class="feat-card">
+              <div class="feat-icon">★</div>
+              <h3>Per-Slider Develop Favorites</h3>
+              <p>Pin any individual slider or toggle across Develop (Exposure, Clarity, Vignette, AI Denoise…) into a personal top panel with custom ↑/↓ ordering. No more endlessly scrolling collapsible menus.</p>
+            </article>
+
+            <article class="feat-card">
+              <div class="feat-icon">⧉</div>
+              <h3>Zero-Space Virtual Copies</h3>
+              <p>Create unlimited independent edits (Color Master, B&amp;W Print, 16:9 Social) from a single RAW file. Each Virtual Copy is just a tiny ~2 KB sidecar with 0 bytes duplicated on disk.</p>
+            </article>
+
+            <article class="feat-card">
+              <div class="feat-icon">✨</div>
+              <h3>Auto-Matched RAW Tone Curve</h3>
+              <p>Automatically compares each RAW sensor decode against your camera's embedded JPEG preview to synthesize a smooth, monotonic starting curve — toggleable on/off anytime with a strength slider.</p>
+            </article>
+
+            <article class="feat-card">
+              <div class="feat-icon">⚡</div>
+              <h3>60 FPS WebGL2 + Rust Export</h3>
+              <p>3-pass GPU fragment shaders power instant previews, live histogram, focus peaking (F), split compare, and Lightroom <code>.xmp</code>/<code>.lrtemplate</code> preset imports — with full-res 32-bit float Rust export parity up to 16-bit TIFF.</p>
+            </article>
+
+            <article class="feat-card">
+              <div class="feat-icon">🧵</div>
+              <h3>All-Core Parallel Engine</h3>
+              <p>Saturates all CPU cores with Rayon, reads RAW embedded previews + EXIF (including Canon CR3 <code>CMT1</code> orientation) from only the first header bytes, and keeps Browse &amp; filmstrip thumbnails updated live.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screenshots -->
+      <section id="screenshots">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">Tour</span>
+            <h2>Clean Darkroom Interface</h2>
+            <p>Click any screenshot to inspect full size.</p>
+          </div>
+
+          <div class="shots-grid">
+            <figure class="shot-card">
+              <img src="screenshots/browse.png" alt="Kehys RAW direct filesystem browser with drive labels and culling" data-zoom />
+              <figcaption class="cap">
+                <h3>Direct Filesystem Browse</h3>
+                <p>Real OS drive names, Favorites pinning, active-folder-only scanning, live edited thumbnails, and instant culling filters.</p>
+              </figcaption>
+            </figure>
+            <figure class="shot-card">
+              <img src="screenshots/ai-models.png" alt="Kehys RAW local ONNX AI models manager" data-zoom />
+              <figcaption class="cap">
+                <h3>Account-Free Local AI Manager</h3>
+                <p>Download open-source ONNX models straight from Hugging Face with live progress, SHA-256 verification, and DirectML / CoreML / CPU modes.</p>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <!-- Local AI -->
+      <section id="ai">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">Local ONNX AI</span>
+            <h2>100% Free, Offline &amp; Hardware-Accelerated</h2>
+            <p>Runs locally via ONNX Runtime with DirectML (Windows DX12), CoreML (Apple Silicon), or Safe CPU mode. No account, no cloud uploads, no credits.</p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>Purpose</th>
+                  <th>License</th>
+                  <th>Download</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>SCUNet Real PSNR</strong></td>
+                  <td class="muted">Blind high-ISO denoising with natural detail preservation (512×512 feathered tiling)</td>
+                  <td class="muted">Apache-2.0</td>
+                  <td class="muted">~72 MB</td>
+                </tr>
+                <tr>
+                  <td><strong>SCUNet Real GAN</strong></td>
+                  <td class="muted">Perceptual crisp high-ISO denoising for extreme low-light shots</td>
+                  <td class="muted">Apache-2.0</td>
+                  <td class="muted">~72 MB</td>
+                </tr>
+                <tr>
+                  <td><strong>BiRefNet Lite</strong></td>
+                  <td class="muted">One-click AI Subject &amp; Background matting with fine hair &amp; fur edges</td>
+                  <td class="muted">MIT</td>
+                  <td class="muted">~224 MB</td>
+                </tr>
+                <tr>
+                  <td><strong>SegFormer-B2 (ADE20K)</strong></td>
+                  <td class="muted">One-click AI Sky, Water, Vegetation, Architecture &amp; Person semantic masks</td>
+                  <td class="muted">Apache-2.0</td>
+                  <td class="muted">~105 MB</td>
+                </tr>
+                <tr>
+                  <td><strong>MobileSAM</strong></td>
+                  <td class="muted">Interactive Super Select click-to-mask with add (+) and exclude (−) points</td>
+                  <td class="muted">MIT / Apache-2.0</td>
+                  <td class="muted">~45 MB</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Privacy & Code Signing -->
+      <section id="privacy">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow">Trust &amp; Transparency</span>
+            <h2>Privacy, Open Source &amp; Code Signing</h2>
+          </div>
+
+          <div class="info-grid">
+            <div class="info-card">
+              <h3>Privacy Policy</h3>
+              <ul>
+                <li><strong>100% local processing:</strong> Your photos, edits, and masks never leave your computer.</li>
+                <li><strong>Zero telemetry:</strong> Kehys RAW does not collect analytics, usage tracking, or crash uploads.</li>
+                <li><strong>Minimal network access:</strong> Connects only to GitHub Releases to check for app updates and to Hugging Face when you explicitly download optional AI models.</li>
+              </ul>
+            </div>
+
+            <div class="info-card">
+              <h3>Code Signing &amp; Security</h3>
+              <p>
+                Every official release installer is compiled directly from this public repository on GitHub-hosted
+                CI runners — never on private machines. Read our full
+                <a href="https://github.com/honkamies/Kehys/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code Signing Policy</a>
+                covering build integrity, signed artifacts, and roles.
+              </p>
+              <p style="margin-top: 10px;">
+                Free open-source Windows code signing is supported via
+                <a href="https://signpath.io/" target="_blank" rel="noopener">SignPath.io</a> and the
+                <a href="https://signpath.org/" target="_blank" rel="noopener">SignPath Foundation</a> (application / onboarding).
+              </p>
+            </div>
+
+            <div class="info-card">
+              <h3>License &amp; Credits</h3>
+              <p>
+                Kehys RAW is free and open-source under the
+                <a href="https://github.com/honkamies/Kehys/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>.
+              </p>
+              <p style="margin-top: 10px;">
+                Supports importing Lightroom <code>.xmp</code> &amp; <code>.lrtemplate</code> presets, including MIT-licensed
+                <a href="https://github.com/peva3/EmulsionPresets" target="_blank" rel="noopener">Emulsion Presets</a> by <code>peva3</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="container footer-inner">
+        <span>© 2026 Kehys RAW • Open Source (MIT)</span>
+        <div class="footer-links">
+          <a href="https://github.com/honkamies/Kehys" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/honkamies/Kehys/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/honkamies/Kehys/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code Signing Policy</a>
+          <a href="https://github.com/honkamies/Kehys/issues" target="_blank" rel="noopener">Issues</a>
+          <a href="https://github.com/honkamies/Kehys/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+        </div>
+      </div>
+    </footer>
+
+    <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+      <img id="lightbox-img" src="" alt="" />
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

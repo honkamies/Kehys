@@ -12,10 +12,10 @@
 
 ## Download & Install
 
-Grab the latest pre-built installer from **[GitHub Releases](https://github.com/honkamies/Kehys/releases)**:
-- **Windows (x64):** `Kehys RAW_*_x64-setup.exe` *(NSIS installer — no admin required)* or `.msi`
-- **macOS (Apple Silicon M1–M4):** `Kehys RAW_*_aarch64.dmg`
-- **macOS (Intel):** `Kehys RAW_*_x64.dmg`
+Download directly from the **[Kehys RAW Website](https://honkamies.github.io/Kehys/)** or **[GitHub Releases](https://github.com/honkamies/Kehys/releases)**:
+- **Windows (x64):** `Kehys.RAW_*_x64-setup.exe` *(NSIS installer — no admin required)* or `.msi`
+- **macOS (Apple Silicon M1–M4):** `Kehys.RAW_*_aarch64.dmg`
+- **macOS (Intel):** `Kehys.RAW_*_x64.dmg`
 
 > *Note:* Because open-source builds aren't signed with a paid Apple/Microsoft certificate yet, on first launch click **More info → Run anyway** (Windows SmartScreen) or **Right-click → Open** (macOS Gatekeeper).
 
@@ -151,6 +151,11 @@ cargo test --locked
 ## Roadmap & Progress
 
 Live development milestones and Phase 6 polish items (Spot Healing Brush, White Balance Eyedropper, draggable gradient pins, Export Presets, and macOS/Windows release installers) are tracked in [PLAN.md](PLAN.md).
+
+## Privacy & Code Signing
+
+- **100% Local & Zero Telemetry:** Photos, edits (`.kehys/`), and exports never leave your device. Outbound requests happen only for GitHub Releases update checks and user-initiated Hugging Face AI model downloads.
+- **Code Signing Policy:** See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
 ## License & Credits
 
