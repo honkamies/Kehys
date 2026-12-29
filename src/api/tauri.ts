@@ -571,3 +571,103 @@ export async function getSystemCapabilities(): Promise<Record<string, string>> {
   }
   return invoke<Record<string, string>>('cmd_get_system_capabilities');
 }
+
+export interface ImportDevice {
+  path: string;
+  label: string;
+  photoCount: number;
+  isRemovable: boolean;
+  hasDcim: boolean;
+}
+
+export interface ImportPhotoItem {
+  path: string;
+  name: string;
+  ext: string;
+  isRaw: boolean;
+  sizeBytes: number;
+  modifiedMs: number;
+  dateTaken: string;
+  dateFolder: string;
+  alreadyImported: boolean;
+}
+
+export interface ImportConfig {
+  destDir: string;
+  backupEnabled: boolean;
+  backupDir: string;
+  dateFolderMode: 'yyyy_ymd' | 'ymd' | 'none';
+  subfolderSuffix: string;
+  renameMode: 'keep' | 'suffix' | 'prefix';
+  renameText: string;
+  skipDuplicates: boolean;
+  autoPromptDevices: boolean;
+}
+
+export interface ImportProgressEvent {
+  jobId: string;
+  current: number;
+  total: number;
+  fileName: string;
+  copiedBytes: number;
+  destFolder: string;
+  skipped: number;
+  done: boolean;
+  errors: string[];
+}
+
+export interface ImportResult {
+  imported: number;
+  backedUp: number;
+  skipped: number;
+  errors: string[];
+  lastDestFolder: string;
+}
+
+export async function listImportDevices(): Promise<ImportDevice[]> {
+  if (isDemoMode()) return [];
+  return invoke<ImportDevice[]>('cmd_list_import_devices');
+}
+
+export async function scanImportSource(
+  sourcePath: string,
+  destDir: string
+): Promise<ImportPhotoItem[]> {
+  if (isDemoMode()) return [];
+  return invoke<ImportPhotoItem[]>('cmd_scan_import_source', { sourcePath, destDir });
+}
+
+export async function getImportConfig(): Promise<ImportConfig> {
+  if (isDemoMode()) {
+    return {
+      destDir: '',
+      backupEnabled: false,
+      backupDir: '',
+      dateFolderMode: 'yyyy_ymd',
+      subfolderSuffix: '',
+      renameMode: 'keep',
+      renameText: '',
+      skipDuplicates: true,
+      autoPromptDevices: true,
+    };
+  }
+  return invoke<ImportConfig>('cmd_get_import_config');
+}
+
+export async function saveImportConfig(config: ImportConfig): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_save_import_config', { config });
+}
+
+export async function startImportJob(
+  jobId: string,
+  paths: string[],
+  config: ImportConfig
+): Promise<ImportResult> {
+  return invoke<ImportResult>('cmd_start_import', { jobId, paths, config });
+}
+
+export async function cancelImportJob(): Promise<void> {
+  if (isDemoMode()) return;
+  return invoke<void>('cmd_cancel_import');
+}

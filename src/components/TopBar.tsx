@@ -8,6 +8,7 @@ import {
   Download,
   FolderOpen,
   Grid2x2,
+  HardDriveDownload,
   HelpCircle,
   Redo2,
   RefreshCw,
@@ -38,6 +39,7 @@ export const TopBar: React.FC = () => {
     appUpdate,
     setAiModelsModalOpen,
     setExportModalOpen,
+    setImportModalOpen,
     setUpdateModalOpen,
     setTourOpen,
   } = useAppStore();
@@ -165,6 +167,15 @@ export const TopBar: React.FC = () => {
             Update v{appUpdate.latestVersion}
           </button>
         )}
+
+        <button
+          className="btn"
+          onClick={() => setImportModalOpen(true)}
+          title="Import Photos from SD Card, Camera or Folder (Ctrl+Shift+I)"
+        >
+          <HardDriveDownload size={13} />
+          Import
+        </button>
 
         <button
           className="btn"

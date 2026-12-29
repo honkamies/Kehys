@@ -10,6 +10,7 @@ import {
   exportBatch,
   getAppVersion,
   getQuickRoots,
+  type ImportDevice,
   listAiModels,
   listExportPresets,
   listPresetFolders,
@@ -209,6 +210,9 @@ interface AppState {
   developSidebarOpen: boolean;
   aiModelsModalOpen: boolean;
   exportModalOpen: boolean;
+  importModalOpen: boolean;
+  importInitialSource: string | null;
+  detectedDevice: ImportDevice | null;
   updateModalOpen: boolean;
   tourOpen: boolean;
   appVersion: string;
@@ -296,6 +300,8 @@ interface AppState {
     >
   ) => void;
   setExportModalOpen: (v: boolean) => void;
+  setImportModalOpen: (v: boolean, initialSource?: string | null) => void;
+  dismissDetectedDevice: () => void;
   setAiModelsModalOpen: (v: boolean) => void;
   setUpdateModalOpen: (v: boolean) => void;
   setTourOpen: (v: boolean) => void;
@@ -409,6 +415,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   })(),
   aiModelsModalOpen: false,
   exportModalOpen: false,
+  importModalOpen: false,
+  importInitialSource: null,
+  detectedDevice: null,
   updateModalOpen: false,
   tourOpen: (() => {
     try {
@@ -463,6 +472,15 @@ export const useAppStore = create<AppState>((set, get) => ({
             ? `${s.mediaItems.length} photos ready in ${payload.folder}`
             : `Generating previews: ${payload.completed} / ${payload.total} (${payload.threads} threads)`,
         }));
+      }).catch(() => {});
+
+      listen<ImportDevice>('import-device-detected', (ev) => {
+        const dev = ev.payload;
+        if (!dev?.path) return;
+        set({
+          detectedDevice: dev,
+          statusMessage: `Camera card detected: ${dev.label} (${dev.photoCount} photos)`,
+        });
       }).catch(() => {});
 
       listen<AiDenoiseProgressPayload>('ai-denoise-progress', (ev) => {
@@ -1560,6 +1578,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   setThumbSize: (thumbSize) => set({ thumbSize }),
   setFilter: (patch) => set(patch),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
+  setImportModalOpen: (importModalOpen, initialSource) =>
+    set({
+      importModalOpen,
+      importInitialSource: importModalOpen ? (initialSource ?? null) : null,
+      detectedDevice: importModalOpen ? null : get().detectedDevice,
+    }),
+  dismissDetectedDevice: () => set({ detectedDevice: null }),
   setAiModelsModalOpen: (aiModelsModalOpen) => set({ aiModelsModalOpen }),
   setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen }),
   setTourOpen: (tourOpen) => {

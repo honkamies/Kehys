@@ -7,6 +7,7 @@ import { DevelopPresetsSidebar } from './components/develop/DevelopPresetsSideba
 import { DevelopViewport } from './components/develop/DevelopViewport';
 import { DevelopRightPanel } from './components/develop/DevelopRightPanel';
 import { ExportModal } from './components/export/ExportModal';
+import { ImportModal } from './components/import/ImportModal';
 import { AiModelsModal } from './components/ai/AiModelsModal';
 import { UpdateModal } from './components/ui/UpdateModal';
 import { OnboardingTour } from './components/ui/OnboardingTour';
@@ -29,6 +30,9 @@ export const App: React.FC = () => {
     selectedPaths,
     fastExport,
     cancelFastExport,
+    detectedDevice,
+    dismissDetectedDevice,
+    setImportModalOpen,
     initApp,
   } = useAppStore();
   const activeItem = mediaItems.find((m) => m.path === activePath) ?? null;
@@ -53,6 +57,8 @@ export const App: React.FC = () => {
         e.preventDefault();
         if (s.tourOpen) {
           s.setTourOpen(false);
+        } else if (s.importModalOpen) {
+          s.setImportModalOpen(false);
         } else if (s.exportModalOpen) {
           s.setExportModalOpen(false);
         } else if (s.aiModelsModalOpen) {
@@ -72,7 +78,7 @@ export const App: React.FC = () => {
       }
 
       // Skip other shortcuts while modal dialogs are open
-      if (s.tourOpen || s.exportModalOpen || s.aiModelsModalOpen || s.updateModalOpen) return;
+      if (s.tourOpen || s.importModalOpen || s.exportModalOpen || s.aiModelsModalOpen || s.updateModalOpen) return;
 
       // F5: Refresh current folder cleanly (never reload the whole WebView!)
       if (e.key === 'F5') {
@@ -95,6 +101,9 @@ export const App: React.FC = () => {
         } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
           e.preventDefault();
           s.redo();
+        } else if (k === 'i' && e.shiftKey) {
+          e.preventDefault();
+          s.setImportModalOpen(true);
         } else if (k === 'e' && e.altKey && e.shiftKey) {
           e.preventDefault();
           s.exportWithPrevious();
@@ -293,11 +302,42 @@ export const App: React.FC = () => {
         </span>
       </footer>
 
+      <ImportModal />
       <ExportModal />
       <AiModelsModal />
       <UpdateModal />
       <OnboardingTour />
       <PhotoContextMenu />
+
+      {/* Auto-Detected Camera Card / Device Prompt Toast */}
+      {detectedDevice && (
+        <div className="import-device-toast">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 210 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
+              New device detected: {detectedDevice.label}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-2)' }}>
+              {detectedDevice.photoCount} photo{detectedDevice.photoCount === 1 ? '' : 's'} found — import now?
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              className="btn btn-primary"
+              style={{ padding: '4px 10px', fontSize: 11 }}
+              onClick={() => setImportModalOpen(true, detectedDevice.path)}
+            >
+              Import
+            </button>
+            <button
+              className="btn"
+              style={{ padding: '4px 8px', fontSize: 11 }}
+              onClick={dismissDetectedDevice}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Live Non-Blocking Fast Export Toast */}
       {fastExport && fastExport.running && (

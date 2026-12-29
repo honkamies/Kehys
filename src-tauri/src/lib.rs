@@ -2,6 +2,7 @@ pub mod ai_mask;
 pub mod denoise;
 pub mod export;
 pub mod fs_browser;
+pub mod importer;
 pub mod logger;
 pub mod media;
 pub mod models;
@@ -20,6 +21,11 @@ use crate::export::{cancel_export, run_batch_export, ExportConfig};
 use crate::fs_browser::{
     build_media_item_for_virtual_copy, count_folder_media_batch, get_quick_roots, list_subfolders,
     scan_folder_media, ExifSummary, FolderNode, MediaItem,
+};
+use crate::importer::{
+    cancel_import, list_import_devices, load_import_config, run_import_job, save_import_config,
+    scan_import_source, start_device_watcher, ImportConfig, ImportDevice, ImportPhotoItem,
+    ImportResult,
 };
 use crate::logger::{init_logging, log_error, log_file_path, logs_dir, read_recent_logs};
 use crate::media::{
@@ -404,6 +410,51 @@ fn cmd_cancel_export() {
 }
 
 #[tauri::command]
+async fn cmd_list_import_devices() -> Vec<ImportDevice> {
+    tauri::async_runtime::spawn_blocking(list_import_devices)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn cmd_scan_import_source(
+    source_path: String,
+    dest_dir: String,
+) -> Result<Vec<ImportPhotoItem>, String> {
+    register_allowed_media_root(Path::new(&source_path));
+    tauri::async_runtime::spawn_blocking(move || scan_import_source(&source_path, &dest_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cmd_get_import_config() -> ImportConfig {
+    load_import_config()
+}
+
+#[tauri::command]
+fn cmd_save_import_config(config: ImportConfig) -> Result<(), String> {
+    save_import_config(&config)
+}
+
+#[tauri::command]
+async fn cmd_start_import(
+    app: AppHandle,
+    job_id: String,
+    paths: Vec<String>,
+    config: ImportConfig,
+) -> Result<ImportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || run_import_job(Some(&app), &job_id, &paths, &config))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cmd_cancel_import() {
+    cancel_import();
+}
+
+#[tauri::command]
 fn cmd_get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
@@ -593,6 +644,10 @@ pub fn run() {
     init_logging();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            start_device_watcher(app.handle().clone());
+            Ok(())
+        })
         .register_asynchronous_uri_scheme_protocol("kehys", |_ctx, request, responder| {
             let uri = request.uri().clone();
             let req_origin = request
@@ -787,6 +842,12 @@ pub fn run() {
             cmd_prepare_ai_denoise,
             cmd_export_batch,
             cmd_cancel_export,
+            cmd_list_import_devices,
+            cmd_scan_import_source,
+            cmd_get_import_config,
+            cmd_save_import_config,
+            cmd_start_import,
+            cmd_cancel_import,
             cmd_get_app_version,
             cmd_check_app_update,
             cmd_download_and_launch_installer,
