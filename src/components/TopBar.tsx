@@ -97,19 +97,6 @@ export const TopBar: React.FC = () => {
 
       <nav className="module-tabs" data-tour="module-tabs">
         <button
-          className={`module-tab ${module === 'import' ? 'active' : ''}`}
-          onClick={() => setModule('import')}
-          title="Import Photos from SD Card, Camera or Folder (Ctrl+Shift+I)"
-        >
-          <HardDriveDownload size={13} />
-          IMPORT
-          {activeImport?.running && (
-            <span style={{ color: 'var(--accent)', fontSize: 9.5, fontFamily: 'var(--font-mono)' }}>
-              {activeImport.current}/{activeImport.total}
-            </span>
-          )}
-        </button>
-        <button
           className={`module-tab ${module === 'browse' ? 'active' : ''}`}
           onClick={() => setModule('browse')}
           title="Browse Folder Tree & Grid (G)"
@@ -182,6 +169,17 @@ export const TopBar: React.FC = () => {
             Update v{appUpdate.latestVersion}
           </button>
         )}
+
+        <button
+          className={`btn ${module === 'import' || activeImport?.running ? 'btn-active' : ''}`}
+          onClick={() => setModule(module === 'import' ? 'browse' : 'import')}
+          title="Import Photos from SD Card, Camera or Folder (Ctrl+Shift+I)"
+        >
+          <HardDriveDownload size={13} />
+          {activeImport?.running
+            ? `Importing ${activeImport.current}/${activeImport.total}`
+            : 'Import'}
+        </button>
 
         <button
           className="btn"

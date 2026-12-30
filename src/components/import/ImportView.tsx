@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
+  ArrowLeft,
   Check,
   FolderOpen,
   HardDrive,
@@ -348,9 +349,19 @@ export const ImportView: React.FC = () => {
         {/* LEFT: Source selector + full-height scrollable thumbnail preview grid */}
         <div className="import-left">
           <div className="import-source-bar">
+            <button
+              className="btn btn-ghost"
+              style={{ padding: '4px 8px', marginRight: 4, gap: 4 }}
+              onClick={() => setModule('browse')}
+              title="Back to Browse (Esc) — active imports continue in background"
+            >
+              <ArrowLeft size={13} />
+              Back
+            </button>
+            <div style={{ width: 1, height: 18, background: 'var(--border)', marginRight: 4 }} />
             <HardDrive size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)', marginRight: 4 }}>
-              Source
+              Import from
             </span>
             <select
               className="select"
