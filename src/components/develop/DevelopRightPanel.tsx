@@ -117,6 +117,18 @@ export const DevelopRightPanel: React.FC = () => {
 
   const snapshot = () => commitHistoryPoint(structuredClone(recipe));
   const def = createDefaultRecipe();
+  // Auto-hide Ruby Mask Overlay while actively dragging any local mask slider (restores on release)
+  const startLocalSliderDrag = () => {
+    snapshot();
+    if (useAppStore.getState().showMaskOverlay) {
+      setShowMaskOverlay(false);
+      const restore = () => {
+        setShowMaskOverlay(true);
+      };
+      window.addEventListener('pointerup', restore, { once: true });
+      window.addEventListener('pointercancel', restore, { once: true });
+    }
+  };
   const activeMask = recipe.masks.find((m) => m.id === activeMaskId) ?? null;
   const activeIsRaw = mediaItems.find((m) => m.path === activePath)?.isRaw ?? false;
   const autoMatchOn = recipe.autoMatchEnabled !== false;
@@ -1703,7 +1715,7 @@ export const DevelopRightPanel: React.FC = () => {
                   min={0}
                   max={100}
                   defaultValue={100}
-                  onStartDrag={snapshot}
+                  onStartDrag={startLocalSliderDrag}
                   onChange={(v) =>
                     updateRecipe((r) => {
                       const l = r.masks.find((x) => x.id === activeMask.id);
@@ -1798,16 +1810,30 @@ export const DevelopRightPanel: React.FC = () => {
                 <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', marginTop: 4 }}>
                   Local Adjustments
                 </div>
-                <SliderRow label="Exposure" value={activeMask.adjustments.exposure} min={-4} max={4} step={0.05} onStartDrag={snapshot} onChange={(v) => setLocalAdj('exposure', v)} />
-                <SliderRow label="Contrast" value={activeMask.adjustments.contrast} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('contrast', v)} />
-                <SliderRow label="Highlights" value={activeMask.adjustments.highlights} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('highlights', v)} />
-                <SliderRow label="Shadows" value={activeMask.adjustments.shadows} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('shadows', v)} />
-                <SliderRow label="Temperature" value={activeMask.adjustments.temperature} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('temperature', v)} />
-                <SliderRow label="Tint" value={activeMask.adjustments.tint} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('tint', v)} />
-                <SliderRow label="Saturation" value={activeMask.adjustments.saturation} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('saturation', v)} />
-                <SliderRow label="Clarity" value={activeMask.adjustments.clarity} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('clarity', v)} />
-                <SliderRow label="Dehaze" value={activeMask.adjustments.dehaze} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('dehaze', v)} />
-                <SliderRow label="Sharpness" value={activeMask.adjustments.sharpness} min={-100} max={100} onStartDrag={snapshot} onChange={(v) => setLocalAdj('sharpness', v)} />
+                <SliderRow label="Exposure" value={activeMask.adjustments.exposure} min={-4} max={4} step={0.05} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('exposure', v)} />
+                <SliderRow label="Contrast" value={activeMask.adjustments.contrast} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('contrast', v)} />
+                <SliderRow label="Highlights" value={activeMask.adjustments.highlights} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('highlights', v)} />
+                <SliderRow label="Shadows" value={activeMask.adjustments.shadows} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('shadows', v)} />
+                <SliderRow label="Temperature" value={activeMask.adjustments.temperature} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('temperature', v)} />
+                <SliderRow label="Tint" value={activeMask.adjustments.tint} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('tint', v)} />
+                <SliderRow label="Saturation" value={activeMask.adjustments.saturation} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('saturation', v)} />
+                <SliderRow label="Clarity" value={activeMask.adjustments.clarity} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('clarity', v)} />
+                <SliderRow label="Dehaze" value={activeMask.adjustments.dehaze} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('dehaze', v)} />
+                <SliderRow label="Sharpness" value={activeMask.adjustments.sharpness} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('sharpness', v)} />
+                <SliderRow
+                  label="AI Denoise"
+                  value={activeMask.adjustments.denoise ?? 0}
+                  min={0}
+                  max={100}
+                  format={(v) => `${Math.round(v)}%`}
+                  onStartDrag={startLocalSliderDrag}
+                  onChange={(v) => setLocalAdj('denoise', v)}
+                />
+                {(activeMask.adjustments.denoise ?? 0) > 0 && (
+                  <div style={{ fontSize: 10, color: 'var(--text-3)', lineHeight: 1.35, marginTop: -2 }}>
+                    Uses one shared SCUNet pass — give Subject and Background masks different AI Denoise levels!
+                  </div>
+                )}
               </div>
             )}
           </div>

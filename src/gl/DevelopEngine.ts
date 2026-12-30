@@ -326,6 +326,9 @@ out vec4 outColor;
 
 uniform sampler2D u_prev;
 uniform sampler2D u_spatialMask;
+uniform sampler2D u_image;
+uniform sampler2D u_aiDenoise;
+uniform int u_hasAiDenoise;
 uniform vec2 u_texelSize;
 
 uniform int u_invert;
@@ -363,6 +366,7 @@ uniform float u_saturation;
 uniform float u_clarity;
 uniform float u_dehaze;
 uniform float u_sharpness;
+uniform float u_denoise;
 
 vec3 rgb2hsl(vec3 c) {
   float mx = max(max(c.r, c.g), c.b);
@@ -430,6 +434,30 @@ void main() {
 
   vec3 col = base;
   if (alpha > 0.001) {
+    // Per-mask AI Denoise (blends toward SCUNet texture using one shared pass — Subject & Background can differ!)
+    if (u_denoise > 0.005) {
+      if (u_hasAiDenoise == 1) {
+        vec3 srcRaw = texture(u_image, muv).rgb;
+        vec3 srcDn = texture(u_aiDenoise, muv).rgb;
+        col = clamp(col + (srcDn - srcRaw) * u_denoise, 0.0, 1.0);
+      } else {
+        float cLum = dot(col, vec3(0.299, 0.587, 0.114));
+        vec3 sumD = vec3(0.0);
+        float wD = 0.0;
+        float srD = 0.04 + u_denoise * 0.14;
+        for (int dy = -2; dy <= 2; dy++) {
+          for (int dx = -2; dx <= 2; dx++) {
+            vec3 s = texture(u_prev, v_uv + vec2(float(dx), float(dy)) * u_texelSize * 1.4).rgb;
+            float diff = dot(s, vec3(0.299, 0.587, 0.114)) - cLum;
+            float wt = exp(-float(dx * dx + dy * dy) * 0.18) * exp(-(diff * diff) / (2.0 * srD * srD));
+            sumD += s * wt;
+            wD += wt;
+          }
+        }
+        col = mix(col, sumD / max(wD, 1e-5), u_denoise);
+      }
+    }
+
     col.r *= 1.0 + u_temp * 0.35 + u_tint * 0.11;
     col.g *= 1.0 - u_tint * 0.17;
     col.b *= 1.0 - u_temp * 0.35 + u_tint * 0.11;
@@ -1210,6 +1238,15 @@ export class DevelopEngine {
       gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
       gl.uniform1i(this.getMaskLoc('u_spatialMask'), 1);
 
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.imageTex);
+      gl.uniform1i(this.getMaskLoc('u_image'), 2);
+
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.aiDenoiseTex);
+      gl.uniform1i(this.getMaskLoc('u_aiDenoise'), 3);
+      gl.uniform1i(this.getMaskLoc('u_hasAiDenoise'), this.hasAiDenoise ? 1 : 0);
+
       gl.uniform2f(this.getMaskLoc('u_texelSize'), 1 / outW, 1 / outH);
       gl.uniform1i(this.getMaskLoc('u_invert'), layer.invert ? 1 : 0);
       gl.uniform1f(this.getMaskLoc('u_opacity'), layer.opacity / 100);
@@ -1270,6 +1307,7 @@ export class DevelopEngine {
       gl.uniform1f(this.getMaskLoc('u_clarity'), a.clarity / 100);
       gl.uniform1f(this.getMaskLoc('u_dehaze'), a.dehaze / 100);
       gl.uniform1f(this.getMaskLoc('u_sharpness'), a.sharpness / 100);
+      gl.uniform1f(this.getMaskLoc('u_denoise'), (a.denoise ?? 0) / 100);
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 

@@ -904,16 +904,46 @@ pub fn render_recipe_on_image_ex(
     let mut w = w0 as usize;
     let mut h = h0 as usize;
 
-    // 1. AI Denoise (SCUNet ONNX) if enabled and allowed (skipped for small browse thumbnails)
-    if allow_ai_denoise && recipe.ai_denoise_enabled && recipe.ai_denoise_strength > 0.5 {
-        let strength = (recipe.ai_denoise_strength / 100.0).clamp(0.0, 1.0);
+    // 1. Evaluate active mask layers in SOURCE image coordinates first so both global AND
+    //    per-mask AI Denoise (e.g. Subject 15% vs Background 90%) share ONE single SCUNet pass!
+    let source_masks: Vec<(Vec<f32>, LocalAdjustments)> = recipe
+        .masks
+        .iter()
+        .filter(|l| l.enabled && !l.components.is_empty() && l.opacity > 0.1)
+        .map(|l| (evaluate_mask_layer(photo_path, w, h, &rgb, l), l.adjustments.clone()))
+        .collect();
+
+    let global_ai_strength = if recipe.ai_denoise_enabled && recipe.ai_denoise_strength > 0.5 {
+        (recipe.ai_denoise_strength / 100.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let any_mask_denoise = source_masks.iter().any(|(_, adj)| adj.denoise > 0.5);
+
+    if allow_ai_denoise && (global_ai_strength > 0.0 || any_mask_denoise) {
         let denoised = if is_model_installed(&recipe.ai_denoise_model) {
             run_scunet_tiled(w, h, &rgb, &recipe.ai_denoise_model)?
         } else {
             classical_denoise_rgb(w, h, &rgb, 75.0, 85.0, recipe.ai_denoise_detail)
         };
-        for i in 0..rgb.len() {
-            rgb[i] = rgb[i] * (1.0 - strength) + denoised[i] * strength;
+        let n_px = w * h;
+        for i in 0..n_px {
+            let mut eff = global_ai_strength;
+            if any_mask_denoise {
+                for (alpha_map, adj) in &source_masks {
+                    if adj.denoise > 0.5 {
+                        let a = alpha_map[i].clamp(0.0, 1.0);
+                        let md = (adj.denoise / 100.0).clamp(0.0, 1.0);
+                        eff = eff * (1.0 - a) + md * a;
+                    }
+                }
+            }
+            if eff > 1e-4 {
+                let b3 = i * 3;
+                rgb[b3] = rgb[b3] * (1.0 - eff) + denoised[b3] * eff;
+                rgb[b3 + 1] = rgb[b3 + 1] * (1.0 - eff) + denoised[b3 + 1] * eff;
+                rgb[b3 + 2] = rgb[b3 + 2] * (1.0 - eff) + denoised[b3 + 2] * eff;
+            }
         }
     }
 
@@ -933,15 +963,6 @@ pub fn render_recipe_on_image_ex(
     if !recipe.heal_spots.is_empty() {
         apply_heal_spots(w, h, &mut rgb, &recipe.heal_spots);
     }
-
-    // 3. Evaluate & Apply Local Adjustment Masks in SOURCE image coordinates so AI masks,
-    //    brush strokes, and gradients never drift when cropping, rotating, or straightening!
-    let source_masks: Vec<(Vec<f32>, LocalAdjustments)> = recipe
-        .masks
-        .iter()
-        .filter(|l| l.enabled && !l.components.is_empty() && l.opacity > 0.1)
-        .map(|l| (evaluate_mask_layer(photo_path, w, h, &rgb, l), l.adjustments.clone()))
-        .collect();
 
     // 4. Geometric Transform (Crop, Straighten, Rotate90, Flip, Perspective)
     let (gw, gh, grgb) = apply_geometry(w, h, &rgb, recipe);

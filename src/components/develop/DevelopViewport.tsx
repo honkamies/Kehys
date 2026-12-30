@@ -255,10 +255,14 @@ export const DevelopViewport: React.FC = () => {
     };
   }, [activePath, setStatusMessage]);
 
-  // Load AI-denoised image when AI denoise is enabled
+  // Load shared AI-denoised texture when global AI denoise OR any enabled mask uses local denoise
+  const anyMaskDenoise = recipe.masks.some(
+    (m) => m.enabled && m.components.length > 0 && m.opacity > 0.1 && (m.adjustments.denoise ?? 0) > 0.5
+  );
+  const needAiDenoise = recipe.aiDenoiseEnabled || anyMaskDenoise;
   useEffect(() => {
     if (!activePath || !engineRef.current) return;
-    if (!recipe.aiDenoiseEnabled) {
+    if (!needAiDenoise) {
       engineRef.current.setAiDenoiseImage(null);
       setImgVersion((v) => v + 1);
       return;
@@ -279,7 +283,7 @@ export const DevelopViewport: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activePath, recipe.aiDenoiseEnabled, recipe.aiDenoiseModel]);
+  }, [activePath, needAiDenoise, recipe.aiDenoiseModel]);
 
   // Listen for Auto Tone trigger from DevelopRightPanel
   useEffect(() => {
