@@ -997,12 +997,22 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   font-weight: 600;
 }
 
-/* ===== Import Modal & Auto-Detect Device Toast ===== */
+/* ===== Full-Window Import Workspace & Auto-Detect Device Toast ===== */
+.import-workspace {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg-0);
+}
 .import-body {
   display: grid;
-  grid-template-columns: 1fr 330px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 0;
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow: hidden;
 }
@@ -1010,34 +1020,40 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   border-right: 1px solid var(--border);
 }
 .import-source-bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-1);
+  flex-shrink: 0;
 }
 .import-select-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 7px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-0);
+  flex-shrink: 0;
 }
 .import-grid {
   position: relative;
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  overflow-x: hidden;
+  padding: 14px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   grid-auto-rows: max-content;
+  align-content: start;
   gap: 10px;
   user-select: none;
 }
@@ -1150,9 +1166,16 @@ input[type="range"].lr-slider::-webkit-slider-thumb:hover {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px;
+  padding: 14px;
+  min-height: 0;
   overflow-y: auto;
   background: var(--bg-1);
+}
+.import-actions {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
 }
 .import-section {
   display: flex;

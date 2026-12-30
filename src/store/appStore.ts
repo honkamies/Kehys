@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import {
   cancelExport,
   cancelFolderThumbs,
+  cancelImportJob,
   checkAppUpdate,
   countFolderItems,
   createVirtualCopy,
@@ -11,6 +12,7 @@ import {
   getAppVersion,
   getQuickRoots,
   type ImportDevice,
+  type ImportProgressEvent,
   listAiModels,
   listExportPresets,
   listPresetFolders,
@@ -43,7 +45,7 @@ import {
   type UserPreset,
 } from '../types/edit';
 
-export type AppModule = 'browse' | 'develop';
+export type AppModule = 'import' | 'browse' | 'develop';
 export type BeforeAfterMode = 'off' | 'toggle' | 'split';
 export type ActiveTool =
   | 'hand'
@@ -213,6 +215,15 @@ interface AppState {
   importModalOpen: boolean;
   importInitialSource: string | null;
   detectedDevice: ImportDevice | null;
+  activeImport: {
+    running: boolean;
+    current: number;
+    total: number;
+    fileName: string;
+    destFolder: string;
+    skipped: number;
+    error: string | null;
+  } | null;
   updateModalOpen: boolean;
   tourOpen: boolean;
   appVersion: string;
@@ -301,6 +312,8 @@ interface AppState {
   ) => void;
   setExportModalOpen: (v: boolean) => void;
   setImportModalOpen: (v: boolean, initialSource?: string | null) => void;
+  setActiveImport: (st: AppState['activeImport']) => void;
+  cancelActiveImport: () => void;
   dismissDetectedDevice: () => void;
   setAiModelsModalOpen: (v: boolean) => void;
   setUpdateModalOpen: (v: boolean) => void;
@@ -418,6 +431,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   importModalOpen: false,
   importInitialSource: null,
   detectedDevice: null,
+  activeImport: null,
   updateModalOpen: false,
   tourOpen: (() => {
     try {
@@ -480,6 +494,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({
           detectedDevice: dev,
           statusMessage: `Camera card detected: ${dev.label} (${dev.photoCount} photos)`,
+        });
+      }).catch(() => {});
+
+      listen<ImportProgressEvent>('import-progress', (ev) => {
+        const p = ev.payload;
+        set({
+          activeImport: {
+            running: !p.done,
+            current: p.current,
+            total: p.total,
+            fileName: p.fileName,
+            destFolder: p.destFolder,
+            skipped: p.skipped,
+            error: p.errors?.length ? p.errors[0] : null,
+          },
         });
       }).catch(() => {});
 
@@ -1578,12 +1607,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   setThumbSize: (thumbSize) => set({ thumbSize }),
   setFilter: (patch) => set(patch),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
-  setImportModalOpen: (importModalOpen, initialSource) =>
+  setImportModalOpen: (open, initialSource) =>
     set({
-      importModalOpen,
-      importInitialSource: importModalOpen ? (initialSource ?? null) : null,
-      detectedDevice: importModalOpen ? null : get().detectedDevice,
+      importModalOpen: open,
+      module: open ? 'import' : 'browse',
+      importInitialSource: open ? (initialSource ?? null) : null,
+      detectedDevice: open ? null : get().detectedDevice,
     }),
+  setActiveImport: (activeImport) => set({ activeImport }),
+  cancelActiveImport: () => {
+    cancelImportJob().catch(() => {});
+  },
   dismissDetectedDevice: () => set({ detectedDevice: null }),
   setAiModelsModalOpen: (aiModelsModalOpen) => set({ aiModelsModalOpen }),
   setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen }),

@@ -7,7 +7,7 @@ import { DevelopPresetsSidebar } from './components/develop/DevelopPresetsSideba
 import { DevelopViewport } from './components/develop/DevelopViewport';
 import { DevelopRightPanel } from './components/develop/DevelopRightPanel';
 import { ExportModal } from './components/export/ExportModal';
-import { ImportModal } from './components/import/ImportModal';
+import { ImportView } from './components/import/ImportView';
 import { AiModelsModal } from './components/ai/AiModelsModal';
 import { UpdateModal } from './components/ui/UpdateModal';
 import { OnboardingTour } from './components/ui/OnboardingTour';
@@ -30,9 +30,12 @@ export const App: React.FC = () => {
     selectedPaths,
     fastExport,
     cancelFastExport,
+    activeImport,
+    cancelActiveImport,
     detectedDevice,
     dismissDetectedDevice,
     setImportModalOpen,
+    setModule,
     initApp,
   } = useAppStore();
   const activeItem = mediaItems.find((m) => m.path === activePath) ?? null;
@@ -57,14 +60,14 @@ export const App: React.FC = () => {
         e.preventDefault();
         if (s.tourOpen) {
           s.setTourOpen(false);
-        } else if (s.importModalOpen) {
-          s.setImportModalOpen(false);
         } else if (s.exportModalOpen) {
           s.setExportModalOpen(false);
         } else if (s.aiModelsModalOpen) {
           s.setAiModelsModalOpen(false);
         } else if (s.updateModalOpen) {
           s.setUpdateModalOpen(false);
+        } else if (s.module === 'import') {
+          s.setModule('browse');
         } else if (s.module === 'develop') {
           if (s.activeTool !== 'hand') {
             s.setActiveTool('hand');
@@ -78,7 +81,7 @@ export const App: React.FC = () => {
       }
 
       // Skip other shortcuts while modal dialogs are open
-      if (s.tourOpen || s.importModalOpen || s.exportModalOpen || s.aiModelsModalOpen || s.updateModalOpen) return;
+      if (s.tourOpen || s.exportModalOpen || s.aiModelsModalOpen || s.updateModalOpen) return;
 
       // F5: Refresh current folder cleanly (never reload the whole WebView!)
       if (e.key === 'F5') {
@@ -276,7 +279,9 @@ export const App: React.FC = () => {
       <TopBar />
 
       <div className="workspace-body">
-        {module === 'browse' ? (
+        {module === 'import' ? (
+          <ImportView />
+        ) : module === 'browse' ? (
           <>
             <FolderTree />
             <PhotoGrid />
@@ -302,12 +307,48 @@ export const App: React.FC = () => {
         </span>
       </footer>
 
-      <ImportModal />
       <ExportModal />
       <AiModelsModal />
       <UpdateModal />
       <OnboardingTour />
       <PhotoContextMenu />
+
+      {/* Background Import Progress Toast (when user switches to Browse or Develop) */}
+      {activeImport && activeImport.running && module !== 'import' && (
+        <div className="fast-export-toast" style={{ bottom: fastExport?.running ? 92 : 36 }}>
+          <div className="thumb-spinner" />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 195 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 600 }}>
+              <span style={{ color: 'var(--accent)' }}>Importing: {activeImport.fileName}</span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}>
+                {activeImport.current}/{activeImport.total}
+              </span>
+            </div>
+            <div className="ai-progress-track">
+              <div
+                className="ai-progress-fill"
+                style={{
+                  width: `${Math.max(4, Math.round((activeImport.current / Math.max(1, activeImport.total)) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+          <button
+            className="btn"
+            style={{ padding: '2px 7px', fontSize: 10 }}
+            onClick={() => setModule('import')}
+          >
+            View
+          </button>
+          <button
+            className="btn"
+            style={{ padding: '2px 7px', fontSize: 10 }}
+            onClick={cancelActiveImport}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
 
       {/* Auto-Detected Camera Card / Device Prompt Toast */}
       {detectedDevice && (

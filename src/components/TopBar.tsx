@@ -36,11 +36,11 @@ export const TopBar: React.FC = () => {
     copiedRecipe,
     savingSidecar,
     aiModels,
+    activeImport,
     appVersion,
     appUpdate,
     setAiModelsModalOpen,
     setExportModalOpen,
-    setImportModalOpen,
     setUpdateModalOpen,
     setTourOpen,
     setStatusMessage,
@@ -96,6 +96,19 @@ export const TopBar: React.FC = () => {
       </div>
 
       <nav className="module-tabs" data-tour="module-tabs">
+        <button
+          className={`module-tab ${module === 'import' ? 'active' : ''}`}
+          onClick={() => setModule('import')}
+          title="Import Photos from SD Card, Camera or Folder (Ctrl+Shift+I)"
+        >
+          <HardDriveDownload size={13} />
+          IMPORT
+          {activeImport?.running && (
+            <span style={{ color: 'var(--accent)', fontSize: 9.5, fontFamily: 'var(--font-mono)' }}>
+              {activeImport.current}/{activeImport.total}
+            </span>
+          )}
+        </button>
         <button
           className={`module-tab ${module === 'browse' ? 'active' : ''}`}
           onClick={() => setModule('browse')}
@@ -169,15 +182,6 @@ export const TopBar: React.FC = () => {
             Update v{appUpdate.latestVersion}
           </button>
         )}
-
-        <button
-          className="btn"
-          onClick={() => setImportModalOpen(true)}
-          title="Import Photos from SD Card, Camera or Folder (Ctrl+Shift+I)"
-        >
-          <HardDriveDownload size={13} />
-          Import
-        </button>
 
         <button
           className="btn"
