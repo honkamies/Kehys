@@ -10,13 +10,14 @@ import {
   Grid2x2,
   HardDriveDownload,
   HelpCircle,
+  Mail,
   Redo2,
   RefreshCw,
   RotateCcw,
   Sliders,
   Undo2,
 } from 'lucide-react';
-import { openLogsFolder } from '../api/tauri';
+import { openExternalUrl, openLogsFolder } from '../api/tauri';
 import { useAppStore } from '../store/appStore';
 
 export const TopBar: React.FC = () => {
@@ -42,6 +43,7 @@ export const TopBar: React.FC = () => {
     setImportModalOpen,
     setUpdateModalOpen,
     setTourOpen,
+    setStatusMessage,
   } = useAppStore();
 
   const [helpMenuOpen, setHelpMenuOpen] = useState(false);
@@ -240,6 +242,27 @@ export const TopBar: React.FC = () => {
               >
                 <FolderOpen size={13} style={{ color: 'var(--text-2)' }} />
                 <span>Open Diagnostic Logs</span>
+              </button>
+              <div style={{ height: 1, background: 'var(--border)', margin: '4px 6px' }} />
+              <button
+                className="topbar-dropdown-item"
+                onClick={() => {
+                  setHelpMenuOpen(false);
+                  const email = 'gncd123@gmail.com';
+                  navigator.clipboard?.writeText(email).catch(() => {});
+                  const subj = encodeURIComponent(
+                    `Kehys RAW${appVersion ? ` v${appVersion}` : ''} Feedback / Feature Request`
+                  );
+                  openExternalUrl(`mailto:${email}?subject=${subj}`).catch(() => {});
+                  setStatusMessage(`Contact: ${email} (copied to clipboard)`);
+                }}
+                title="Send feedback, bug reports, or feature requests to gncd123@gmail.com"
+              >
+                <Mail size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.25 }}>
+                  <span>Contact &amp; Feature Requests</span>
+                  <span style={{ fontSize: 10, color: 'var(--text-3)' }}>gncd123@gmail.com</span>
+                </div>
               </button>
             </div>
           )}

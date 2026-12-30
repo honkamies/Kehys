@@ -370,7 +370,7 @@ pub async fn download_and_launch_installer(
 }
 
 pub fn open_external_url(url: &str) -> Result<(), String> {
-    if (!url.starts_with("https://") && !url.starts_with("http://"))
+    if (!url.starts_with("https://") && !url.starts_with("http://") && !url.starts_with("mailto:"))
         || url.chars().any(|c| c.is_control() || matches!(c, '"' | '&' | '|' | ';' | '^' | '<' | '>' | '`'))
     {
         log_warn(&format!("Refusing to open unsafe URL: {}", url));
