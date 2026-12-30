@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -114,6 +114,27 @@ export const DevelopRightPanel: React.FC = () => {
   } = useAppStore();
 
   const [snapshotDraft, setSnapshotDraft] = useState('');
+
+  // Ensure the Ruby mask overlay never lingers after leaving the Develop panel (effects stay active!)
+  useEffect(() => {
+    if (dockTab !== 'masks') {
+      if (useAppStore.getState().showMaskOverlay) {
+        setShowMaskOverlay(false);
+      }
+      const curTool = useAppStore.getState().activeTool;
+      if (curTool.startsWith('mask_')) {
+        setActiveTool('hand');
+      }
+    }
+  }, [dockTab, setShowMaskOverlay, setActiveTool]);
+
+  useEffect(() => {
+    return () => {
+      if (useAppStore.getState().showMaskOverlay) {
+        setShowMaskOverlay(false);
+      }
+    };
+  }, [setShowMaskOverlay]);
 
   const snapshot = () => commitHistoryPoint(structuredClone(recipe));
   const def = createDefaultRecipe();

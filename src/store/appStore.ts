@@ -580,7 +580,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  setModule: (m) => set({ module: m, hoverPresetPreview: null }),
+  setModule: (m) =>
+    set((s) => ({
+      module: m,
+      hoverPresetPreview: null,
+      showMaskOverlay: m === 'develop' ? s.showMaskOverlay : false,
+    })),
 
   toggleFavoriteFolder: (node) => {
     const cur = get().favoriteFolders;
