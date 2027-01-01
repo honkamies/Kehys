@@ -161,6 +161,14 @@ pub enum MaskShape {
         sat_min: f32,
         feather: f32,
     },
+    Lighting {
+        lx: f32,
+        ly: f32,
+        spread: f32,
+        ambient: f32,
+        softness: f32,
+        edge: f32,
+    },
     AiMask {
         #[serde(rename = "aiKind")]
         ai_kind: String,

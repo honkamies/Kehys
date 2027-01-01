@@ -590,6 +590,86 @@ fn evaluate_mask_layer(
                     }
                 });
             }
+            MaskShape::Lighting {
+                lx,
+                ly,
+                spread,
+                ambient,
+                softness,
+                edge,
+            } => {
+                let spread01 = (spread / 100.0).clamp(0.0, 1.0);
+                let ambient01 = (ambient / 100.0).clamp(0.0, 1.0);
+                let softness01 = (softness / 100.0).clamp(0.0, 1.0);
+                let edge_n = (edge / 100.0).clamp(-1.0, 1.0);
+                let relief = 6.0 + edge_n * 5.0;
+
+                let lvx = lx - 0.5;
+                let lvy = ly - 0.5;
+                let ldist = (lvx * lvx + lvy * lvy).sqrt();
+                let lz = 0.92 + (0.22 - 0.92) * (ldist * 1.4).clamp(0.0, 1.0);
+                let lx_dir = lvx * 1.6;
+                let ly_dir = lvy * 1.6;
+                let l_len = (lx_dir * lx_dir + ly_dir * ly_dir + lz * lz).sqrt().max(1e-5);
+                let (lnx, lny, lnz) = (lx_dir / l_len, ly_dir / l_len, lz / l_len);
+
+                let wrap = 0.05 + spread01 * 0.95;
+                let beam_r = 0.45 + spread01 * 1.35;
+                let sp_pow = 2.2 + (0.65 - 2.2) * softness01;
+                let soft_lo = 0.28 * (1.0 - softness01);
+                let soft_hi = (0.62 + (1.0 - 0.62) * softness01).max(soft_lo + 0.02);
+
+                let rads: [f32; 3] = [0.003, 0.012, 0.035];
+                let wts: [f32; 3] = [0.20, 0.35, 0.45];
+
+                let sample_lum = |nx: f32, ny: f32| -> f32 {
+                    let sx = ((nx.clamp(0.0, 1.0)) * (w.saturating_sub(1)) as f32).round() as usize;
+                    let sy = ((ny.clamp(0.0, 1.0)) * (h.saturating_sub(1)) as f32).round() as usize;
+                    let idx = (sy * w + sx) * 3;
+                    0.2126 * rgb[idx] + 0.7152 * rgb[idx + 1] + 0.0722 * rgb[idx + 2]
+                };
+
+                comp_alpha.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+                    let v = (y as f32 + 0.5) / h as f32;
+                    for x in 0..w {
+                        let u = (x as f32 + 0.5) / w as f32;
+                        let mut gx = 0.0f32;
+                        let mut gy = 0.0f32;
+                        let mut lum_c = 0.0f32;
+                        for k in 0..3 {
+                            let r = rads[k];
+                            let lr = sample_lum(u + r, v);
+                            let ll = sample_lum(u - r, v);
+                            let ld = sample_lum(u, v + r);
+                            let lu = sample_lum(u, v - r);
+                            gx += (lr - ll) * wts[k];
+                            gy += (ld - lu) * wts[k];
+                            if k == 1 {
+                                lum_c = 0.25 * (lr + ll + ld + lu);
+                            }
+                        }
+                        let nx = -gx * relief;
+                        let ny = -gy * relief;
+                        let nz = 1.0f32;
+                        let nlen = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-5);
+                        let dot_nl = (nx * lnx + ny * lny + nz * lnz) / nlen;
+                        let ndotl = ((dot_nl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0);
+
+                        let ddx = u - lx;
+                        let ddy = v - ly;
+                        let sp = (1.0 - (ddx * ddx + ddy * ddy).sqrt() / beam_r)
+                            .clamp(0.0, 1.0)
+                            .powf(sp_pow);
+                        let mut lit = ndotl * (1.0 - 0.72) + ndotl * (0.35 + 0.65 * sp) * 0.72;
+                        let cur_l = sample_lum(u, v);
+                        lit = (lit + (cur_l - lum_c) * (0.35 + edge_n * 0.25)).clamp(0.0, 1.0);
+
+                        let mut val = smoothstep(soft_lo, soft_hi, lit);
+                        val = (val + edge_n * 0.25 * (ndotl - 0.5)).clamp(0.0, 1.0);
+                        row[x] = (ambient01 + (1.0 - ambient01) * val).clamp(0.0, 1.0);
+                    }
+                });
+            }
             MaskShape::ColorRange {
                 target_hue,
                 hue_range,

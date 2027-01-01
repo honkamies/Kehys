@@ -114,7 +114,7 @@ export const DevelopViewport: React.FC = () => {
   const pinDragRef = useRef<{
     layerId: string;
     compId: string;
-    kind: 'linear_p0' | 'linear_p1' | 'linear_mid' | 'radial_center' | 'radial_rx' | 'radial_ry';
+    kind: 'linear_p0' | 'linear_p1' | 'linear_mid' | 'radial_center' | 'radial_rx' | 'radial_ry' | 'lighting_src';
     startX: number;
     startY: number;
     orig: Record<string, number>;
@@ -912,6 +912,9 @@ export const DevelopViewport: React.FC = () => {
           } else if (pd.kind === 'radial_ry') {
             comp.shape.ry = Math.min(0.9, Math.max(0.02, Math.abs(suv.y - comp.shape.cy)));
           }
+        } else if (comp.shape.kind === 'lighting' && pd.kind === 'lighting_src') {
+          comp.shape.lx = Math.min(1.4, Math.max(-0.4, suv.x));
+          comp.shape.ly = Math.min(1.4, Math.max(-0.4, suv.y));
         }
         return r;
       });
@@ -1626,7 +1629,7 @@ export const DevelopViewport: React.FC = () => {
             const startPin = (
               e: React.PointerEvent,
               compId: string,
-              kind: 'linear_p0' | 'linear_p1' | 'linear_mid' | 'radial_center' | 'radial_rx' | 'radial_ry',
+              kind: 'linear_p0' | 'linear_p1' | 'linear_mid' | 'radial_center' | 'radial_rx' | 'radial_ry' | 'lighting_src',
               orig: Record<string, number>
             ) => {
               e.stopPropagation();
@@ -1732,6 +1735,48 @@ export const DevelopViewport: React.FC = () => {
                           title="Drag to resize height"
                           style={{ left: `${ry.x * 100}%`, top: `${ry.y * 100}%`, cursor: 'ns-resize' }}
                           onPointerDown={(e) => startPin(e, comp.id, 'radial_ry', {})}
+                          onPointerMove={handleStagePointerMove}
+                          onPointerUp={handleStagePointerUp}
+                        />
+                      </React.Fragment>
+                    );
+                  }
+                  if (comp.shape.kind === 'lighting') {
+                    const lp = toVp(comp.shape.lx, comp.shape.ly);
+                    const ctr = toVp(0.5, 0.5);
+                    return (
+                      <React.Fragment key={comp.id}>
+                        <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible', pointerEvents: 'none' }}>
+                          <line
+                            x1={`${lp.x * 100}%`}
+                            y1={`${lp.y * 100}%`}
+                            x2={`${ctr.x * 100}%`}
+                            y2={`${ctr.y * 100}%`}
+                            stroke="rgba(251, 191, 36, 0.65)"
+                            strokeWidth="1.5"
+                            strokeDasharray="5 4"
+                          />
+                          <circle
+                            cx={`${ctr.x * 100}%`}
+                            cy={`${ctr.y * 100}%`}
+                            r="3"
+                            fill="rgba(255,255,255,0.6)"
+                          />
+                        </svg>
+                        <div
+                          className="mask-pin-handle"
+                          title="Drag light source position (edge/outside for dramatic low-angle side light)"
+                          style={{
+                            left: `${lp.x * 100}%`,
+                            top: `${lp.y * 100}%`,
+                            width: 24,
+                            height: 24,
+                            background: 'radial-gradient(circle, #fef08a 0%, #f59e0b 65%, rgba(245,158,11,0.25) 100%)',
+                            border: '2px solid #fff',
+                            boxShadow: '0 0 14px rgba(245, 158, 11, 0.9)',
+                            cursor: 'grab',
+                          }}
+                          onPointerDown={(e) => startPin(e, comp.id, 'lighting_src', {})}
                           onPointerMove={handleStagePointerMove}
                           onPointerUp={handleStagePointerUp}
                         />

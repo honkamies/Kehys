@@ -28,7 +28,11 @@ export function rasterizeSpatialMask(
   const ctx = tempCanvas.getContext('2d', { willReadFrequently: true });
 
   for (const comp of layer.components) {
-    if (comp.shape.kind === 'luminosity' || comp.shape.kind === 'color_range') {
+    if (
+      comp.shape.kind === 'luminosity' ||
+      comp.shape.kind === 'color_range' ||
+      comp.shape.kind === 'lighting'
+    ) {
       continue;
     }
 

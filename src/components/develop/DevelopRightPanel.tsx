@@ -1619,6 +1619,80 @@ export const DevelopRightPanel: React.FC = () => {
               </div>
             </div>
 
+            <div style={{ background: '#1c1c1c', border: '1px solid rgba(229,169,60,0.35)', borderRadius: 6, padding: 8 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--accent)', marginBottom: 6, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 5 }}>
+                <Sun size={12} /> Directional Lighting Masks
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
+                <button
+                  className="btn"
+                  style={{ justifyContent: 'center', fontSize: 10.5 }}
+                  title="Directional lighting mask following surface contours — drag the Sun pin on the photo!"
+                  onClick={() => {
+                    addMaskLayer('Lighting Mask', {
+                      id: `c_${Date.now()}`,
+                      op: 'add',
+                      shape: { kind: 'lighting', lx: 0.2, ly: 0.22, spread: 55, ambient: 15, softness: 55, edge: 0 },
+                    });
+                    setActiveTool('hand');
+                  }}
+                >
+                  Lighting
+                </button>
+                <button
+                  className="btn"
+                  style={{ justifyContent: 'center', fontSize: 10.5 }}
+                  title="Warm golden-hour directional light mask"
+                  onClick={() => {
+                    addMaskLayer('Warm Lighting', {
+                      id: `c_${Date.now()}`,
+                      op: 'add',
+                      shape: { kind: 'lighting', lx: 0.8, ly: 0.2, spread: 60, ambient: 10, softness: 62, edge: 0 },
+                    });
+                    updateRecipe((r) => {
+                      const l = r.masks[r.masks.length - 1];
+                      if (l) {
+                        l.adjustments.exposure = 0.45;
+                        l.adjustments.temperature = 24;
+                        l.adjustments.highlights = 15;
+                      }
+                      return r;
+                    }, true);
+                    setActiveTool('hand');
+                  }}
+                >
+                  Warm
+                </button>
+                <button
+                  className="btn"
+                  style={{ justifyContent: 'center', fontSize: 10.5 }}
+                  title="Directional dodge & burn / sculptural contrast mask"
+                  onClick={() => {
+                    addMaskLayer('Sculpt Light', {
+                      id: `c_${Date.now()}`,
+                      op: 'add',
+                      shape: { kind: 'lighting', lx: 0.15, ly: 0.35, spread: 38, ambient: 0, softness: 40, edge: 25 },
+                    });
+                    updateRecipe((r) => {
+                      const l = r.masks[r.masks.length - 1];
+                      if (l) {
+                        l.adjustments.exposure = 0.35;
+                        l.adjustments.contrast = 26;
+                        l.adjustments.clarity = 22;
+                      }
+                      return r;
+                    }, true);
+                    setActiveTool('hand');
+                  }}
+                >
+                  Sculpt
+                </button>
+              </div>
+              <div style={{ fontSize: 9.5, color: 'var(--text-3)', marginTop: 5 }}>
+                Drag the glowing Sun pin on the canvas to aim the light source.
+              </div>
+            </div>
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase' }}>
@@ -1818,6 +1892,82 @@ export const DevelopRightPanel: React.FC = () => {
                             updateRecipe((r) => {
                               const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
                               if (comp && comp.shape.kind === 'color_range') comp.shape.hueRange = v;
+                              return r;
+                            })
+                          }
+                        />
+                      </div>
+                    );
+                  }
+                  if (c.shape.kind === 'lighting') {
+                    const ls = c.shape;
+                    return (
+                      <div key={c.id} style={{ background: '#1c1c1c', border: '1px solid rgba(229,169,60,0.3)', padding: 7, borderRadius: 5, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                        <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--accent)', display: 'flex', justifyContent: 'space-between' }}>
+                          <span>Light Source</span>
+                          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-3)' }}>
+                            X:{Math.round(ls.lx * 100)}% Y:{Math.round(ls.ly * 100)}%
+                          </span>
+                        </div>
+                        <SliderRow
+                          label="Spread"
+                          value={ls.spread}
+                          min={0}
+                          max={100}
+                          defaultValue={55}
+                          format={(v) => `${Math.round(v)}%`}
+                          onStartDrag={startLocalSliderDrag}
+                          onChange={(v) =>
+                            updateRecipe((r) => {
+                              const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
+                              if (comp && comp.shape.kind === 'lighting') comp.shape.spread = v;
+                              return r;
+                            })
+                          }
+                        />
+                        <SliderRow
+                          label="Ambient"
+                          value={ls.ambient}
+                          min={0}
+                          max={100}
+                          defaultValue={15}
+                          format={(v) => `${Math.round(v)}%`}
+                          onStartDrag={startLocalSliderDrag}
+                          onChange={(v) =>
+                            updateRecipe((r) => {
+                              const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
+                              if (comp && comp.shape.kind === 'lighting') comp.shape.ambient = v;
+                              return r;
+                            })
+                          }
+                        />
+                        <SliderRow
+                          label="Softness"
+                          value={ls.softness}
+                          min={0}
+                          max={100}
+                          defaultValue={55}
+                          format={(v) => `${Math.round(v)}%`}
+                          onStartDrag={startLocalSliderDrag}
+                          onChange={(v) =>
+                            updateRecipe((r) => {
+                              const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
+                              if (comp && comp.shape.kind === 'lighting') comp.shape.softness = v;
+                              return r;
+                            })
+                          }
+                        />
+                        <SliderRow
+                          label="Edge"
+                          value={ls.edge}
+                          min={-100}
+                          max={100}
+                          defaultValue={0}
+                          onStartDrag={startLocalSliderDrag}
+                          onChange={(v) =>
+                            updateRecipe((r) => {
+                              const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
+                              if (comp && comp.shape.kind === 'lighting') comp.shape.edge = v;
                               return r;
                             })
                           }

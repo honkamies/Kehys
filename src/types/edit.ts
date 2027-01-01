@@ -97,6 +97,15 @@ export type MaskShape =
       feather: number;   // 0..1
     }
   | {
+      kind: 'lighting';
+      lx: number;       // light source position X (-0.5..1.5, normalized source coords)
+      ly: number;       // light source position Y (-0.5..1.5)
+      spread: number;   // 0..100 (light wrap & beam spread)
+      ambient: number;  // 0..100 (shadow/indirect fill)
+      softness: number; // 0..100 (hard strobe <-> soft window)
+      edge: number;     // -100..100 (contour relief & edge sensitivity)
+    }
+  | {
       kind: 'ai_mask';
       aiKind: 'subject' | 'background' | 'sky' | 'water' | 'vegetation' | 'architecture' | 'person' | 'object';
       maskId: string; // references cached grayscale PNG mask in sidecar folder or inline base64

@@ -355,6 +355,11 @@ uniform vec3 u_lumParams; // min, max, feather
 uniform int u_hasColorRange;
 uniform vec4 u_colorParams; // targetHue(0..1), hueRange(0..1), satMin, feather
 
+// Optional directional Lighting Mask (multi-scale contour normals + wrap Lambertian + spatial pool)
+uniform int u_hasLighting;
+uniform vec4 u_lightPosParams; // lx, ly, spread(0..1), ambient(0..1)
+uniform vec2 u_lightSoftEdge;  // softness(0..1), edge(-1..1)
+
 // Local Adjustments
 uniform float u_exposure;
 uniform float u_contrast;
@@ -427,6 +432,56 @@ void main() {
     float hw = 1.0 - smoothstep(hr - ft, hr + ft, dh);
     float sw = smoothstep(u_colorParams.z - 0.08, u_colorParams.z + 0.08, hsl.y);
     alpha *= clamp(hw * sw, 0.0, 1.0);
+  }
+
+  if (u_hasLighting == 1 && muv.x >= 0.0 && muv.x <= 1.0 && muv.y >= 0.0 && muv.y <= 1.0) {
+    vec2 lpos = u_lightPosParams.xy;
+    float spread = clamp(u_lightPosParams.z, 0.0, 1.0);
+    float ambient = clamp(u_lightPosParams.w, 0.0, 1.0);
+    float softness = clamp(u_lightSoftEdge.x, 0.0, 1.0);
+    float edge = clamp(u_lightSoftEdge.y, -1.0, 1.0);
+
+    // Multi-scale contour luminance gradient on untouched source image
+    float lumC = 0.0;
+    vec2 grad = vec2(0.0);
+    const float RADS[3] = float[3](0.003, 0.012, 0.035);
+    const float WTS[3]  = float[3](0.20, 0.35, 0.45);
+    for (int i = 0; i < 3; i++) {
+      float r = RADS[i];
+      float lR = dot(texture(u_image, clamp(muv + vec2(r, 0.0), 0.0, 1.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+      float lL = dot(texture(u_image, clamp(muv - vec2(r, 0.0), 0.0, 1.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+      float lD = dot(texture(u_image, clamp(muv + vec2(0.0, r), 0.0, 1.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+      float lU = dot(texture(u_image, clamp(muv - vec2(0.0, r), 0.0, 1.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+      grad += vec2(lR - lL, lD - lU) * WTS[i];
+      if (i == 1) lumC = 0.25 * (lR + lL + lD + lU);
+    }
+    float relief = 6.0 + edge * 5.0;
+    vec3 N = normalize(vec3(-grad.x * relief, -grad.y * relief, 1.0));
+
+    vec2 lv = lpos - vec2(0.5);
+    float ldist = length(lv);
+    float lz = mix(0.92, 0.22, clamp(ldist * 1.4, 0.0, 1.0));
+    vec3 L = normalize(vec3(lv.x * 1.6, lv.y * 1.6, lz));
+
+    float wrap = 0.05 + spread * 0.95;
+    float ndotl = clamp((dot(N, L) + wrap) / (1.0 + wrap), 0.0, 1.0);
+
+    // Gentle directional pool from light pin position
+    float beamR = 0.45 + spread * 1.35;
+    float sp = clamp(1.0 - length(muv - lpos) / beamR, 0.0, 1.0);
+    sp = pow(sp, mix(2.2, 0.65, softness));
+
+    float lit = mix(ndotl, ndotl * (0.35 + 0.65 * sp), 0.72);
+    // Subtle luminance convexity helps highlights catch directional light naturally
+    float curL = dot(texture(u_image, muv).rgb, vec3(0.2126, 0.7152, 0.0722));
+    lit = clamp(lit + (curL - lumC) * (0.35 + edge * 0.25), 0.0, 1.0);
+
+    float softLo = mix(0.28, 0.0, softness);
+    float softHi = mix(0.62, 1.0, softness);
+    float val = smoothstep(softLo, max(softLo + 0.02, softHi), lit);
+    val = clamp(val + edge * 0.25 * (ndotl - 0.5), 0.0, 1.0);
+    float lightAlpha = clamp(ambient + (1.0 - ambient) * val, 0.0, 1.0);
+    alpha *= lightAlpha;
   }
 
   if (u_invert == 1) alpha = 1.0 - alpha;
@@ -1294,6 +1349,25 @@ export class DevelopEngine {
         );
       } else {
         gl.uniform1i(this.getMaskLoc('u_hasColorRange'), 0);
+      }
+
+      const lightComp = layer.components.find((c) => c.shape.kind === 'lighting');
+      if (lightComp && lightComp.shape.kind === 'lighting') {
+        gl.uniform1i(this.getMaskLoc('u_hasLighting'), 1);
+        gl.uniform4f(
+          this.getMaskLoc('u_lightPosParams'),
+          lightComp.shape.lx,
+          lightComp.shape.ly,
+          lightComp.shape.spread / 100,
+          lightComp.shape.ambient / 100
+        );
+        gl.uniform2f(
+          this.getMaskLoc('u_lightSoftEdge'),
+          lightComp.shape.softness / 100,
+          lightComp.shape.edge / 100
+        );
+      } else {
+        gl.uniform1i(this.getMaskLoc('u_hasLighting'), 0);
       }
 
       const a = layer.adjustments;
