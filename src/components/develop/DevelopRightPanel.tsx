@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -114,10 +114,16 @@ export const DevelopRightPanel: React.FC = () => {
   } = useAppStore();
 
   const [snapshotDraft, setSnapshotDraft] = useState('');
+  const ctrlHeldRef = useRef(false);
+  const draggingLocalSliderRef = useRef(false);
+  const savedOverlayRef = useRef<boolean | null>(null);
 
   // Ensure the Ruby mask overlay never lingers after leaving the Develop panel (effects stay active!)
   useEffect(() => {
     if (dockTab !== 'masks') {
+      ctrlHeldRef.current = false;
+      draggingLocalSliderRef.current = false;
+      savedOverlayRef.current = null;
       if (useAppStore.getState().showMaskOverlay) {
         setShowMaskOverlay(false);
       }
@@ -127,6 +133,50 @@ export const DevelopRightPanel: React.FC = () => {
       }
     }
   }, [dockTab, setShowMaskOverlay, setActiveTool]);
+
+  // Holding Ctrl in the Masks tab shows the Ruby Mask Overlay live (works while idle,
+  // dragging the Sun/gradient pins, or dragging any mask-shaping slider!).
+  useEffect(() => {
+    if (dockTab !== 'masks') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Control' && !ctrlHeldRef.current) {
+        ctrlHeldRef.current = true;
+        if (savedOverlayRef.current === null) {
+          savedOverlayRef.current = useAppStore.getState().showMaskOverlay;
+        }
+        setShowMaskOverlay(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Control' && ctrlHeldRef.current) {
+        ctrlHeldRef.current = false;
+        if (draggingLocalSliderRef.current) {
+          // Still dragging a slider without Ctrl -> hide overlay so user sees true photo
+          setShowMaskOverlay(false);
+        } else if (savedOverlayRef.current !== null) {
+          setShowMaskOverlay(savedOverlayRef.current);
+          savedOverlayRef.current = null;
+        }
+      }
+    };
+    const onBlur = () => {
+      if (ctrlHeldRef.current) {
+        ctrlHeldRef.current = false;
+        if (!draggingLocalSliderRef.current && savedOverlayRef.current !== null) {
+          setShowMaskOverlay(savedOverlayRef.current);
+          savedOverlayRef.current = null;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [dockTab, setShowMaskOverlay]);
 
   useEffect(() => {
     return () => {
@@ -138,17 +188,25 @@ export const DevelopRightPanel: React.FC = () => {
 
   const snapshot = () => commitHistoryPoint(structuredClone(recipe));
   const def = createDefaultRecipe();
-  // Auto-hide Ruby Mask Overlay while actively dragging any local mask slider (restores on release)
+  // Dragging any mask slider auto-hides the Ruby overlay for true color — hold Ctrl to show live!
   const startLocalSliderDrag = () => {
     snapshot();
-    if (useAppStore.getState().showMaskOverlay) {
-      setShowMaskOverlay(false);
-      const restore = () => {
-        setShowMaskOverlay(true);
-      };
-      window.addEventListener('pointerup', restore, { once: true });
-      window.addEventListener('pointercancel', restore, { once: true });
+    draggingLocalSliderRef.current = true;
+    if (savedOverlayRef.current === null) {
+      savedOverlayRef.current = useAppStore.getState().showMaskOverlay;
     }
+    setShowMaskOverlay(ctrlHeldRef.current);
+    const finish = () => {
+      draggingLocalSliderRef.current = false;
+      if (ctrlHeldRef.current) {
+        setShowMaskOverlay(true);
+      } else if (savedOverlayRef.current !== null) {
+        setShowMaskOverlay(savedOverlayRef.current);
+        savedOverlayRef.current = null;
+      }
+    };
+    window.addEventListener('pointerup', finish, { once: true });
+    window.addEventListener('pointercancel', finish, { once: true });
   };
   const activeMask = recipe.masks.find((m) => m.id === activeMaskId) ?? null;
   const activeIsRaw = mediaItems.find((m) => m.path === activePath)?.isRaw ?? false;
@@ -1829,6 +1887,7 @@ export const DevelopRightPanel: React.FC = () => {
                           value={Math.round(c.shape.min * 100)}
                           min={0}
                           max={100}
+                          onStartDrag={startLocalSliderDrag}
                           onChange={(v) =>
                             updateRecipe((r) => {
                               const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
@@ -1842,6 +1901,7 @@ export const DevelopRightPanel: React.FC = () => {
                           value={Math.round(c.shape.max * 100)}
                           min={0}
                           max={100}
+                          onStartDrag={startLocalSliderDrag}
                           onChange={(v) =>
                             updateRecipe((r) => {
                               const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
@@ -1855,6 +1915,7 @@ export const DevelopRightPanel: React.FC = () => {
                           value={Math.round(c.shape.feather * 100)}
                           min={1}
                           max={50}
+                          onStartDrag={startLocalSliderDrag}
                           onChange={(v) =>
                             updateRecipe((r) => {
                               const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
@@ -1875,6 +1936,7 @@ export const DevelopRightPanel: React.FC = () => {
                           min={0}
                           max={360}
                           gradient="linear-gradient(90deg, #ef4444, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444)"
+                          onStartDrag={startLocalSliderDrag}
                           onChange={(v) =>
                             updateRecipe((r) => {
                               const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
@@ -1888,6 +1950,7 @@ export const DevelopRightPanel: React.FC = () => {
                           value={c.shape.hueRange}
                           min={5}
                           max={180}
+                          onStartDrag={startLocalSliderDrag}
                           onChange={(v) =>
                             updateRecipe((r) => {
                               const comp = r.masks.find((x) => x.id === activeMask.id)?.components.find((y) => y.id === c.id);
@@ -1978,9 +2041,10 @@ export const DevelopRightPanel: React.FC = () => {
                   return null;
                 })}
 
-                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', marginTop: 4 }}>
-                  Local Adjustments
-                </div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', marginTop: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Local Adjustments</span>
+                    <span style={{ fontSize: 9, fontWeight: 500, color: 'var(--text-3)', textTransform: 'none' }}>Hold Ctrl to preview mask</span>
+                  </div>
                 <SliderRow label="Exposure" value={activeMask.adjustments.exposure} min={-4} max={4} step={0.05} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('exposure', v)} />
                 <SliderRow label="Contrast" value={activeMask.adjustments.contrast} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('contrast', v)} />
                 <SliderRow label="Highlights" value={activeMask.adjustments.highlights} min={-100} max={100} onStartDrag={startLocalSliderDrag} onChange={(v) => setLocalAdj('highlights', v)} />
