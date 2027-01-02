@@ -110,6 +110,7 @@ export const DevelopViewport: React.FC = () => {
 
   // Brush / Gradient / Heal / Pin drag state
   const drawingMaskRef = useRef(false);
+  const activeBrushCompIdRef = useRef<string | null>(null);
   const gradStartRef = useRef<{ x: number; y: number } | null>(null);
   const pinDragRef = useRef<{
     layerId: string;
@@ -772,24 +773,50 @@ export const DevelopViewport: React.FC = () => {
       updateRecipe((r) => {
         const layer = r.masks.find((m) => m.id === activeMaskId);
         if (!layer) return r;
-        let brushComp = layer.components.find((c) => c.shape.kind === 'brush');
-        if (!brushComp) {
-          brushComp = {
-            id: `c_${Date.now()}`,
-            op: 'add',
-            shape: { kind: 'brush', strokes: [] },
-          };
-          layer.components.push(brushComp);
-        }
-        if (brushComp.shape.kind === 'brush') {
-          brushComp.shape.strokes.push({
-            points: [pt],
-            radius: brushRadius,
-            feather: brushFeather,
-            flow: brushFlow,
-            erase: isErase,
-            autoMask: brushAutoMask,
-          });
+        const hasBaseMask = layer.components.some((c) => c.shape.kind !== 'brush');
+        if (hasBaseMask && isErase) {
+          // Subtract brush carves away ONLY the brushed area from Lighting/AI/Gradient/Range masks!
+          let subComp = layer.components.find((c) => c.shape.kind === 'brush' && c.op === 'subtract');
+          if (!subComp) {
+            subComp = {
+              id: `c_sub_${Date.now()}`,
+              op: 'subtract',
+              shape: { kind: 'brush', strokes: [] },
+            };
+            layer.components.push(subComp);
+          }
+          activeBrushCompIdRef.current = subComp.id;
+          if (subComp.shape.kind === 'brush') {
+            subComp.shape.strokes.push({
+              points: [pt],
+              radius: brushRadius,
+              feather: brushFeather,
+              flow: brushFlow,
+              erase: false, // positive stroke inside a subtract component = erase region
+              autoMask: brushAutoMask,
+            });
+          }
+        } else {
+          let brushComp = layer.components.find((c) => c.shape.kind === 'brush' && c.op !== 'subtract');
+          if (!brushComp) {
+            brushComp = {
+              id: `c_${Date.now()}`,
+              op: 'add',
+              shape: { kind: 'brush', strokes: [] },
+            };
+            layer.components.push(brushComp);
+          }
+          activeBrushCompIdRef.current = brushComp.id;
+          if (brushComp.shape.kind === 'brush') {
+            brushComp.shape.strokes.push({
+              points: [pt],
+              radius: brushRadius,
+              feather: brushFeather,
+              flow: brushFlow,
+              erase: hasBaseMask ? false : isErase,
+              autoMask: brushAutoMask,
+            });
+          }
         }
         return r;
       }, true);
@@ -942,7 +969,10 @@ export const DevelopViewport: React.FC = () => {
     if (activeTool === 'mask_brush' || activeTool === 'mask_erase') {
       updateRecipe((r) => {
         const layer = r.masks.find((m) => m.id === activeMaskId);
-        const brushComp = layer?.components.find((c) => c.shape.kind === 'brush');
+        const targetId = activeBrushCompIdRef.current;
+        const brushComp =
+          (targetId ? layer?.components.find((c) => c.id === targetId) : null) ??
+          layer?.components.find((c) => c.shape.kind === 'brush');
         if (brushComp && brushComp.shape.kind === 'brush' && brushComp.shape.strokes.length > 0) {
           const st = brushComp.shape.strokes[brushComp.shape.strokes.length - 1];
           const last = st.points[st.points.length - 1];

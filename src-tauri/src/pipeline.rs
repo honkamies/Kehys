@@ -522,6 +522,21 @@ fn evaluate_mask_layer(
                 });
             }
             MaskShape::Brush { strokes } => {
+                // Handle legacy sidecars where an erase-first brush was added on top of a parametric mask
+                let has_param = layer.components.iter().any(|c| {
+                    matches!(
+                        c.shape,
+                        MaskShape::Lighting { .. }
+                            | MaskShape::Luminosity { .. }
+                            | MaskShape::ColorRange { .. }
+                    )
+                });
+                if matches!(comp.op, MaskBlendOp::Add)
+                    && has_param
+                    && strokes.first().map(|s| s.erase).unwrap_or(false)
+                {
+                    comp_alpha.fill(1.0);
+                }
                 for stroke in strokes {
                     let r = stroke.radius.max(0.002);
                     let inner = r * (1.0 - stroke.feather.clamp(0.0, 0.98));

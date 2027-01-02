@@ -20,6 +20,12 @@ export function rasterizeSpatialMask(
 ): Uint8Array {
   const buf = new Float32Array(width * height);
   let hasSpatial = false;
+  const hasParametric = layer.components.some(
+    (c) =>
+      c.shape.kind === 'lighting' ||
+      c.shape.kind === 'luminosity' ||
+      c.shape.kind === 'color_range'
+  );
 
   // Offscreen canvas for fast AI mask resizing & brush stamping
   const tempCanvas = document.createElement('canvas');
@@ -78,6 +84,16 @@ export function rasterizeSpatialMask(
     } else if (comp.shape.kind === 'brush' && ctx) {
       ctx.clearRect(0, 0, width, height);
       const minDim = Math.min(width, height);
+      const legacyEraseOnly =
+        comp.op === 'add' &&
+        hasParametric &&
+        comp.shape.strokes.length > 0 &&
+        comp.shape.strokes[0].erase;
+      if (legacyEraseOnly) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        compBuf.fill(1);
+      }
       let refData: Uint8ClampedArray | null = null;
       let refW = 0;
       let refH = 0;
@@ -180,7 +196,12 @@ export function rasterizeSpatialMask(
     }
 
     if (!hasSpatial) {
-      buf.set(compBuf);
+      if (comp.op === 'subtract' && hasParametric) {
+        // Subtracting from a pure Lighting / Luminosity / Color Range mask starts from 1.0!
+        for (let i = 0; i < buf.length; i++) buf[i] = Math.max(0, 1 - compBuf[i]);
+      } else {
+        buf.set(compBuf);
+      }
       hasSpatial = true;
     } else if (comp.op === 'add') {
       for (let i = 0; i < buf.length; i++) buf[i] = Math.min(1, buf[i] + compBuf[i]);
